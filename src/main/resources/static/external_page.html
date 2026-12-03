@@ -1,0 +1,8 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>External Website Demo</title>
+<style>:root{font-family:Segoe UI,Tahoma,sans-serif;color:#18201c}*{box-sizing:border-box}body{margin:0;background:#eef2ec}main{padding:48px 24px 680px;max-width:960px;margin:auto}.embed{position:fixed;right:24px;bottom:24px;width:min(380px,calc(100vw - 48px));height:620px;background:white;border:1px solid #d9e1da;border-radius:8px;overflow:hidden;box-shadow:0 10px 30px rgba(24,32,28,.16)}.embed iframe{width:100%;height:100%;border:0}.notice{background:white;border:1px solid #d9e1da;border-radius:8px;padding:16px}@media(max-width:520px){main{padding:24px 16px 660px}.embed{right:12px;bottom:12px;width:calc(100vw - 24px);height:620px}}</style></head>
+<body><main><h1>External Organization Website</h1><div class="notice">Add <code>?token=YOUR_ASSISTANT_TOKEN</code> to this page URL. The iframe connects to the Spring assistant at <code>http://localhost:8080</code>.</div><p>This page intentionally uses a cross-origin iframe to demonstrate embedding.</p></main><aside class="embed" id="embed"></aside>
+<script>
+const token=new URLSearchParams(location.search).get('token');
+if(token){const iframe=document.createElement('iframe');iframe.src='http://localhost:8080/a/'+encodeURIComponent(token);iframe.title='AI Assistant';document.querySelector('#embed').appendChild(iframe)}else{document.querySelector('#embed').innerHTML='<div style="padding:16px">Paste an assistant token into the page URL as <b>?token=...</b>.</div>'}
+</script></body></html>

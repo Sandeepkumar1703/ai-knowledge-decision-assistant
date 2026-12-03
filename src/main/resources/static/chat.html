@@ -1,0 +1,48 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI Assistant</title><link rel="stylesheet" href="/styles.css"></head>
+<body><main class="chat-shell"><header class="chat-header">Organization Assistant</header><section class="messages" id="messages" aria-live="polite"><div class="bubble assistant">Ask a question about this organization's knowledge base.</div></section><section class="compose"><textarea id="question" rows="2" maxlength="2000" placeholder="Ask a question…" aria-label="Question"></textarea><button id="send" type="button">Send</button></section></main>
+<script>
+function escapeHtml(value){const element=document.createElement('div');element.textContent=value==null?'':String(value);return element.innerHTML}
+const pathToken=decodeURIComponent(location.pathname.replace(/^\/a\/|\/$/g,''));
+const token=new URLSearchParams(location.search).get('token')||pathToken;
+const messages=document.querySelector('#messages');
+const question=document.querySelector('#question');
+const send=document.querySelector('#send');
+
+function appendBubble(type,html){messages.insertAdjacentHTML('beforeend',`<div class="bubble ${type}">${html}</div>`);messages.scrollTop=messages.scrollHeight}
+
+async function ask(){
+  const text=question.value.trim();
+  if(!text){appendBubble('assistant','Enter a question before sending.');return}
+  if(!token){appendBubble('assistant','This assistant link is invalid or inactive. Please get a new link from the organization.');return}
+  appendBubble('visitor',escapeHtml(text));
+  question.value='';send.disabled=true;
+  appendBubble('assistant','<span class="loading-line">Searching the knowledge base…</span>');
+  const loading=messages.lastElementChild;
+  try{
+    const response=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,question:text})});
+    const data=await response.json().catch(()=>({}));
+    loading.remove();
+    if(!response.ok){
+      let message=data.detail||'';
+      if(response.status===401) message='This assistant link is invalid, inactive, or has been regenerated. Please use the newest link.';
+      if(response.status>=500) message='The server could not answer this question. Please try again.';
+      appendBubble('assistant',escapeHtml(message||'Unable to answer this question right now.'));return;
+    }
+    if(!data.answered&&data.answer){appendBubble('assistant',escapeHtml(data.answer));return}
+    const answer=escapeHtml(data.answer||'No answer was generated.');
+    const refs=(data.references||[]).map(reference=>`<span>${escapeHtml(reference.file)} — Page ${escapeHtml(reference.page)}</span>`).join('');
+    let details='';
+    if(data.decisions&&data.decisions.length){
+      const rows=data.decisions.map(decision=>`<div class="decision-row"><strong>${escapeHtml(decision.type)}</strong><span>Result: ${escapeHtml(decision.value == null?'Missing':String(decision.value))}<br>Confidence: ${Math.round((decision.confidence||0)*100)}%<br>${escapeHtml(decision.evidence||'')}</span></div>`).join('');
+      details=`<details class="decision-details"><summary>How this was decided</summary><div class="decision-list"><div><strong>Question type:</strong> ${escapeHtml(data.questionType||'unknown')}</div>${rows}<div><strong>Combined verdict:</strong> ${escapeHtml(data.verdict||'NEEDS_REVIEW')}</div></div></details>`;
+    }
+    appendBubble('assistant',`${answer}${refs?`<div class="chips">${refs}</div>`:''}${details}`);
+  }catch(error){
+    loading.remove();appendBubble('assistant','The server could not be reached. Check your connection or try again.');
+  }finally{send.disabled=false}
+}
+
+send.addEventListener('click',ask);
+question.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();ask()}});
+</script></body></html>

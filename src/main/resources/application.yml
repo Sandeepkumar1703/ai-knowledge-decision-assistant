@@ -1,0 +1,21 @@
+spring:
+  datasource:
+    url: ${DATABASE_URL:jdbc:h2:file:./data/assistant;MODE=PostgreSQL}
+    username: ${DATABASE_USERNAME:sa}
+    password: ${DATABASE_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:change-this-in-development-only-change-me}
+    expiration-minutes: ${JWT_EXPIRE_MINUTES:480}
+  anthropic:
+    api-key: ${ANTHROPIC_API_KEY:}
+    model: ${ANTHROPIC_MODEL:claude-3-5-haiku-latest}
+  embeddings:
+    mode: ${EMBEDDINGS_MODE:bm25-deterministic-vector}
+  retrieval:
+    confidence-threshold: ${CONFIDENCE_THRESHOLD:0.35}

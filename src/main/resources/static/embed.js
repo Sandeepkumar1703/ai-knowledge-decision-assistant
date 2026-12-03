@@ -1,0 +1,1 @@
+(function(){const token=document.currentScript?.dataset.token;if(!token)return;const frame=document.createElement('iframe');frame.src='/a/'+encodeURIComponent(token);frame.width='380';frame.height='620';frame.title='AI Assistant';frame.style.border='0';document.currentScript.replaceWith(frame)})();

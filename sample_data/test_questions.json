@@ -1,0 +1,106 @@
+{
+  "northfield": [
+    {
+      "question": "What GPA is required for the merit scholarship?",
+      "type": "policy",
+      "multi": false
+    },
+    {
+      "question": "How do applicants submit an admissions appeal?",
+      "type": "procedural",
+      "multi": false
+    },
+    {
+      "question": "I'm a 2nd year student with GPA 8.2 and a sports scholarship, am I eligible for the merit scholarship?",
+      "type": "multi_condition_decision",
+      "multi": true
+    },
+    {
+      "question": "Compare merit scholarship renewal and initial admission requirements.",
+      "type": "comparison",
+      "multi": true
+    },
+    {
+      "question": "What is the campus mascot?",
+      "type": "out_of_scope",
+      "multi": false
+    },
+    {
+      "question": "Northfield direct question 1",
+      "type": "direct_info",
+      "multi": false
+    },
+    {
+      "question": "Northfield direct question 2",
+      "type": "direct_info",
+      "multi": false
+    },
+    {
+      "question": "Northfield direct question 3",
+      "type": "direct_info",
+      "multi": false
+    },
+    {
+      "question": "Northfield direct question 4",
+      "type": "direct_info",
+      "multi": false
+    },
+    {
+      "question": "Northfield direct question 5",
+      "type": "direct_info",
+      "multi": false
+    }
+  ],
+  "careplus": [
+    {
+      "question": "How long is medical leave?",
+      "type": "policy",
+      "multi": false
+    },
+    {
+      "question": "What documents are required for a claim?",
+      "type": "procedural",
+      "multi": false
+    },
+    {
+      "question": "I'm a year 2 employee with 8.2 GPA, am I eligible for Northfield's merit scholarship?",
+      "type": "multi_condition_decision",
+      "multi": true
+    },
+    {
+      "question": "Compare emergency visit coverage and preventive care coverage.",
+      "type": "comparison",
+      "multi": true
+    },
+    {
+      "question": "What is Northfield's mascot?",
+      "type": "out_of_scope",
+      "multi": false
+    },
+    {
+      "question": "CarePlus direct question 1",
+      "type": "direct_info",
+      "multi": false
+    },
+    {
+      "question": "CarePlus direct question 2",
+      "type": "direct_info",
+      "multi": false
+    },
+    {
+      "question": "CarePlus direct question 3",
+      "type": "direct_info",
+      "multi": false
+    },
+    {
+      "question": "CarePlus direct question 4",
+      "type": "direct_info",
+      "multi": false
+    },
+    {
+      "question": "CarePlus direct question 5",
+      "type": "direct_info",
+      "multi": false
+    }
+  ]
+}

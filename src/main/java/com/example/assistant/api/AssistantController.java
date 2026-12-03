@@ -1,0 +1,55 @@
+package com.example.assistant.api;
+
+import com.example.assistant.api.ApiDtos.AssistantResponse;
+import com.example.assistant.domain.Assistant;
+import com.example.assistant.repository.AssistantRepository;
+import com.example.assistant.security.CurrentTenant;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.security.SecureRandom;
+import java.util.Base64;
+
+@RestController
+@RequestMapping("/api/assistant")
+public class AssistantController {
+    private final AssistantRepository assistants;
+
+    public AssistantController(AssistantRepository assistants) { this.assistants = assistants; }
+
+    @GetMapping
+    public AssistantResponse getAssistant(Authentication authentication) {
+        Assistant assistant = find(authentication);
+        return new AssistantResponse(assistant.getPublicToken(), assistant.isActive());
+    }
+
+    @PostMapping("/regenerate")
+    public AssistantResponse regenerate(Authentication authentication) {
+        Assistant assistant = find(authentication);
+        assistant.setPublicToken(randomToken());
+        assistants.save(assistant);
+        return new AssistantResponse(assistant.getPublicToken(), assistant.isActive());
+    }
+
+    @GetMapping("/embed-code")
+    public java.util.Map<String, String> embedCode(Authentication authentication) {
+        String token = find(authentication).getPublicToken();
+        return java.util.Map.of(
+                "iframe", "<iframe src=\"/a/" + token + "\" width=\"380\" height=\"620\"></iframe>",
+                "script", "<script src=\"/embed.js\" data-token=\"" + token + "\"></script>");
+    }
+
+    private Assistant find(Authentication authentication) {
+        Long orgId = CurrentTenant.fromAuthentication(authentication).orgId();
+        return assistants.findByOrgId(orgId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Assistant not found"));
+    }
+
+    private static String randomToken() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+}

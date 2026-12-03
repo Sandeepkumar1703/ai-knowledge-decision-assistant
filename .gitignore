@@ -1,0 +1,10 @@
+target/
+data/
+*.mv.db
+*.trace.db
+uploads/
+chroma_data/
+.env
+*.log
+.idea/
+.vscode/

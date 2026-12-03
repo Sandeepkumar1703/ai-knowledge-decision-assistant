@@ -1,0 +1,14 @@
+services:
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: jdbc:h2:file:/app/data/assistant;MODE=PostgreSQL
+      JWT_SECRET: ${JWT_SECRET:-change-this-in-development-only-change-me}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - assistant-data:/app/data
+      - ./uploads:/app/uploads
+volumes:
+  assistant-data:
