@@ -47,11 +47,7 @@ $env:ANTHROPIC_API_KEY=""
 docker compose up --build
 ```
 
-## Tests
-
-```powershell
-& C:\tools\apache-maven-3.9.9\bin\mvn.cmd test
-```
+Open `http://localhost:8080` after the application starts.
 
 ## Architecture
 
@@ -169,6 +165,84 @@ Replace `ASSISTANT_TOKEN` with the token obtained from `/api/assistant`. For the
 `sample_data/northfield/` contains Northfield University's three PDFs: `Scholarship_Rules.pdf`, `Admissions_Guidelines.pdf`, and `Student_Handbook.pdf`. `sample_data/careplus/` contains CarePlus Health's `Leave_Policy.pdf`, `Claims_Procedure.pdf`, and `Benefits_Overview.pdf`. `sample_data/test_questions.json` contains at least 10 questions per organization.
 
 The multi-condition example is “I'm a 2nd year student with GPA 8.2 and a sports scholarship, am I eligible for the merit scholarship?” and exercises multiple structured decisions. The comparison examples also demonstrate the decision-capable path. The campus-mascot, Northfield-mascot, and similar questions are not in the knowledge base and should produce unable-to-answer responses.
+
+## Additional Demo Resources
+
+This repository also includes supplementary resources to help developers, testers, and reviewers understand and evaluate KnowlyAI.
+
+### 1. API Testing Guide
+
+**File:** `docs/KnowlyAI_API_Testing_Guide.pdf`
+
+The API Testing Guide provides practical instructions for testing the application's endpoints and validating its functionality.
+
+It covers:
+
+- Organization registration and login
+- JWT authentication
+- Organization profile and details
+- PDF document upload and deletion
+- Assistant token generation and regeneration
+- Public question-answering API
+- Usage tracking API
+- Multi-tenant security and organization isolation
+- API testing commands
+- End-to-end testing checklist
+
+### 2. Sample Knowledge Base PDF
+
+**File:** `sample_data/demo/Northfield_University_Sample_Knowledge_Base.pdf`
+
+This is a fictional university policy document provided for demonstration and testing purposes.
+
+It contains:
+
+- Merit scholarship eligibility criteria
+- Sports scholarship eligibility criteria
+- GPA and academic-year requirements
+- Scholarship application procedures
+- Student support information
+- Frequently asked questions
+
+### 3. How to Run the Demo
+
+Follow these steps to test the sample knowledge base:
+
+1. Clone this repository.
+2. Start the application using the setup instructions above.
+3. Open `http://localhost:8080` in your browser.
+4. Register a new organization or sign in.
+5. Navigate to the **Knowledge Base** section.
+6. Upload `Northfield_University_Sample_Knowledge_Base.pdf`.
+7. Wait for the document processing and indexing to complete.
+8. Navigate to the **Assistant** section.
+9. Generate or retrieve your assistant URL.
+10. Open the public assistant page.
+11. Ask questions based on the uploaded university policy document.
+
+### 4. What Reviewers Can Test
+
+The sample knowledge base can be used to evaluate:
+
+- PDF upload and text extraction
+- Knowledge-base indexing and retrieval
+- Direct factual questions
+- Policy-related questions
+- Procedural questions
+- Boolean decision components
+- Score-based decision components
+- Choice-based decision components
+- `ELIGIBLE`, `NOT_ELIGIBLE`, and `NEEDS_REVIEW` outcomes
+- Document citations and page references
+- Out-of-scope question handling
+
+### 5. Important Notes
+
+- The sample university, policies, scholarship rules, and eligibility criteria are fictional.
+- These resources are intended exclusively for software testing and demonstration.
+- They must not be treated as real university regulations.
+- Each organization's uploaded documents must remain isolated from other organizations.
+- The API Testing Guide is included to help developers and reviewers reproduce the application's functionality.
 
 ## Tests
 
