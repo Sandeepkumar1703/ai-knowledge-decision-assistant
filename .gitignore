@@ -8,3 +8,6 @@ chroma_data/
 *.log
 .idea/
 .vscode/
+
+# Local demo script
+DEMO_SCRIPT.md
