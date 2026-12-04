@@ -6,6 +6,7 @@ import com.example.assistant.service.retrieval.RetrievalService;
 import com.example.assistant.service.retrieval.RetrievedChunk;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -71,6 +72,9 @@ public class DocumentIngestService {
                 document.setPageCount(pages); document.setStatus(Document.Status.READY);
                 return documents.save(document);
             }
+        } catch (InvalidPasswordException ex) {
+            markFailedAndCleanup(document, path, "Password-protected PDFs are not supported");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password-protected PDFs are not supported", ex);
         } catch (ResponseStatusException ex) {
             markFailedAndCleanup(document, path, ex.getReason());
             throw ex;
@@ -96,6 +100,7 @@ public class DocumentIngestService {
     private int chunkIndex(String chunk, String pageText) { return Math.abs(chunk.hashCode() % 10000); }
 
     private void markFailedAndCleanup(Document document, Path path, String reason) {
+        retrieval.deleteDocument(document.getOrgId(), document.getId());
         document.setStatus(Document.Status.FAILED); document.setFailureReason(reason); documents.save(document);
         try { Files.deleteIfExists(path); } catch (IOException ignored) {}
     }

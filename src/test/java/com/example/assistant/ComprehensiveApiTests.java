@@ -10,6 +10,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.junit.jupiter.api.Test;
@@ -77,6 +79,12 @@ class ComprehensiveApiTests {
 
         mvc.perform(get("/api/documents").header("Authorization", "Bearer " + assistantToken))
                 .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/assistant").header("Authorization", "Bearer " + assistantToken))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/usage").header("Authorization", "Bearer " + assistantToken))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/org/me").header("Authorization", "Bearer " + assistantToken))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -107,6 +115,10 @@ class ComprehensiveApiTests {
         String assistantA = getAssistantToken(tokenA);
         String assistantB = getAssistantToken(tokenB);
 
+        Long northfieldOrgId = orgIdFromAssistant(assistantA);
+        Document northDoc = documents.save(new Document(northfieldOrgId, "Scholarship_Rules.pdf", 100));
+        retrieval.indexChunk(new RetrievedChunk(northfieldOrgId, northDoc.getId(), "Scholarship_Rules.pdf",
+                1, 0, "Merit Scholarship applicants must have a GPA of at least 8.0 and be in year 1 to 4.", 0));
         Document careDoc = documents.save(new Document(orgIdFromAssistant(assistantB), "Claims_Procedure.pdf", 100));
         careDoc.setPageCount(2); careDoc.setStatus(Document.Status.READY); documents.save(careDoc);
         retrieval.indexChunk(new RetrievedChunk(orgIdFromAssistant(assistantB), careDoc.getId(),
@@ -114,7 +126,7 @@ class ComprehensiveApiTests {
                 "Claims require member ID, provider ID, service date, amount, and submission within 180 days.", 0));
 
         mvc.perform(post("/api/ask").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"token\":\"" + assistantA + "\",\"question\":\"How should CarePlus submit a claims procedure?\"}"))
+                        .content("{\"token\":\"" + assistantA + "\",\"question\":\"What documents and identifiers are required to submit a CarePlus claim?\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.answer", containsString("knowledge base does not contain")))
                 .andExpect(jsonPath("$.references", hasSize(0)))
@@ -157,6 +169,18 @@ class ComprehensiveApiTests {
                         .header("Authorization", "Bearer " + tokenText))
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.detail", containsString("Invalid or corrupt PDF")));
+    }
+
+    @Test
+    void encryptedPdfReturnsSpecificPasswordProtectionError() throws Exception {
+        String adminToken = register("Encrypted PDF", "encrypted-pdf@example.org");
+        byte[] encrypted = encryptedPdfBytes();
+
+        mvc.perform(multipart("/api/documents")
+                        .file(new MockMultipartFile("file", "encrypted.pdf", "application/pdf", encrypted))
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail", containsString("Password-protected PDFs are not supported")));
     }
 
     @Test
@@ -217,6 +241,18 @@ class ComprehensiveApiTests {
                     stream.showText("Knowledge base test policy page " + pageNumber); stream.endText();
                 }
             }
+            document.save(out);
+            return out.toByteArray();
+        }
+    }
+
+    private byte[] encryptedPdfBytes() throws Exception {
+        try (PDDocument document = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            document.addPage(new PDPage());
+            StandardProtectionPolicy policy = new StandardProtectionPolicy(
+                    "owner-password", "user-password", new AccessPermission());
+            policy.setEncryptionKeyLength(128);
+            document.protect(policy);
             document.save(out);
             return out.toByteArray();
         }

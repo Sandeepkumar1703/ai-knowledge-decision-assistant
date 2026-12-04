@@ -1,6 +1,6 @@
 # AI Knowledge & Decision Assistant
 
-A multi-tenant knowledge assistant built with Java 21, Spring Boot 3, H2/PostgreSQL, PDFBox, Lucene, LangChain4j embeddings, Anthropic, and a plain HTML/JavaScript frontend.
+A multi-tenant knowledge assistant built with Java 21, Spring Boot 3, H2/PostgreSQL, PDFBox, deterministic local retrieval, optional Anthropic answer generation, and a plain HTML/JavaScript frontend.
 
 ## Prerequisites
 
@@ -54,45 +54,86 @@ Open `http://localhost:8080` after the application starts.
 ```mermaid
 flowchart LR
   V[Visitor] -->|token + question| API["/api/ask"]
-  API --> ORG[Resolve org from assistant token]
-  ORG --> RET[Per-org RRF retrieval]
-  RET --> CLS[Question classifier]
+  API --> ORG[Resolve active assistant token to org]
+  ORG --> RET[Retrieve chunks for that org only]
+  RET --> CLS[Rule-based question classifier]
   CLS --> DEC{Decision path?}
-  DEC -->|Yes| LLM1[LLM decomposes facts/conditions]
-  LLM1 --> SYS[Parallel Boolean/Score/Choice decisions]
+  DEC -->|Yes| RULES[Extract policy rules]
+  RULES --> DECOMP[LLM decomposition or regex fallback]
+  DECOMP --> CHOICE[Choose applicable policy document]
+  CHOICE --> SYS[Parallel Boolean rule checks and score]
   SYS --> APP[Application combines verdict]
-  APP --> LLM2[LLM final grounded answer]
-  DEC -->|No| LLM3[LLM grounded answer]
-  LLM2 --> CIT[Citation verifier]
-  LLM3 --> CIT
+  APP --> LLM1[LLM writes grounded explanation]
+  DEC -->|No| LLM2[LLM writes grounded answer]
+  LLM1 --> CIT[Citation verifier]
+  LLM2 --> CIT
   CIT --> USAGE[Usage event]
 ```
 
+### Data flow
+
+Registration creates an organization, a BCrypt-hashed user, and an opaque assistant token. Admin requests get their organization from the signed JWT. Public `/api/ask` requests resolve the submitted assistant token to an organization in the database; the client cannot submit an organization ID. PDF text is split into page-bounded chunks and persisted in `knowledge_chunks`, tagged with org, document, filename, and page. On startup, the service rebuilds a separate in-memory retrieval index per organization from those rows. The database also stores organization, user, assistant, document metadata, and usage events; uploaded PDF bytes are stored below `uploads/{orgId}/`.
+
+### API flow
+
+The browser registers or logs in, stores the returned admin JWT, and uses it for the organization dashboard, document management, assistant token management, and usage endpoints. The visitor iframe loads `/a/{token}` without login and posts `{token, question}` to `/api/ask`. The server validates the token, derives the tenant, retrieves only that tenant's chunks, answers, and returns references in filename/page metadata. Admin JWTs are deliberately rejected by `/api/ask`.
+
 ## Knowledge Processing
 
-PDFBox extracts text page by page. Text is chunked to approximately 500 words with 80-word overlap, never crossing page boundaries. Apache Lucene provides the BM25 side of retrieval and each organization has a separate Lucene/vector index. Reciprocal Rank Fusion combines vector and keyword ranks. References retain filename and page metadata.
+PDFBox extracts text page by page. Text is chunked to approximately 500 words with 80-word overlap, never crossing page boundaries. Chunks persist in the database and startup rebuilds each org's in-memory index. Retrieval requires exact overlap on at least one meaningful token (after removing common stop words), then combines token-overlap and vector ranks with RRF. This is not Lucene BM25.
 
-The default retrieval mode is `bm25-deterministic-vector`: Apache Lucene BM25 performs the primary keyword ranking, while the deterministic local vector side provides a fast, reproducible tie-breaker for demos and tests. It is not intended to replace a production semantic model. Replacing this tie-breaker with LangChain4j all-MiniLM-L6-v2 is the documented production improvement.
+The default `EMBEDDINGS_MODE=hashed` is a deterministic 128-dimension hashed lexical vector, **not a semantic embedding model**. It is fast and local but has hash collisions and token-level similarity. Set `EMBEDDINGS_MODE=all-minilm-l6-v2` to use the packaged LangChain4j all-MiniLM-L6-v2 ONNX embedding model; model initialization is local and can increase startup/query latency. Both modes use persisted text chunks and rebuild their in-memory vectors at startup.
 
 ## AI Responsibilities
 
 | Component | Responsibility |
 |---|---|
-| LLM | Decompose eligible factual conditions and generate natural language |
-| BooleanDecision | Evaluate numeric and equality policy conditions |
-| ScoreDecision | Normalize retrieved policy support |
-| ChoiceDecision | Select the applicable policy category |
-| Application logic | Run decisions in parallel, combine evidence, choose ELIGIBLE/NOT_ELIGIBLE/NEEDS_REVIEW |
+| `QuestionClassifier` | Heuristically labels questions as direct, policy, procedural, multi-condition, comparison, or out-of-scope |
+| `PolicyRuleExtractor` | Extracts source-checked policy rules from retrieved chunks; falls back to deterministic threshold/exclusion patterns |
+| `DecompositionService` | Requests validated JSON facts/decision kinds from the LLM; uses regex extraction if unavailable or invalid |
+| LLM | Generate the final natural-language answer from retrieved context and (for decisions) the structured result |
+| `BooleanDecision` | Deterministically evaluates numeric, string, Boolean, and `IN` policy rules against facts |
+| `ScoreDecision` | Measures the fraction of selected-document rules directly supported by cited retrieved text |
+| `ChoiceDecision` | Selects the top-scoring policy document and retains rules from every document within 0.05 of its retrieval score |
+| `AskPipeline` | Runs decision components in parallel, combines their results, and chooses ELIGIBLE/NOT_ELIGIBLE/NEEDS_REVIEW |
 | Citation verifier | Strip citations not backed by retrieved chunks |
 
-BooleanDecision, ScoreDecision and ChoiceDecision are our **System 1 models**: deterministic, fast, rule-based components that do not call an LLM. They differ from the LLM in purpose and timing: the LLM understands/decomposes text and writes natural language, while System 1 decisions evaluate facts and policy support as typed, auditable values. The application executes the decision components with `CompletableFuture`, so independent conditions run in parallel on the JVM thread pool and application code combines their outputs.
+`BooleanDecision`, `ScoreDecision`, and `ChoiceDecision` are **System 1**: deterministic application code that makes no LLM calls. LLM output is not allowed to choose the verdict. The `DecompositionService` validates the LLM JSON shape and value types; absent keys, failed calls, or invalid JSON switch to `REGEX_FALLBACK`. `PolicyRuleExtractor` validates rule fields and source pages against retrieved chunks before a rule can be evaluated.
 
 ## Why this split
 
-- The LLM extracts user facts and identifies policy conditions without being responsible for the final eligibility verdict.
-- Application code and System 1 decisions evaluate those facts against rules, making outcomes repeatable and auditable.
-- The LLM receives only the structured verdict, evidence, and retrieved context, so it can explain the result without inventing the decision.
-- This separation reduces LLM calls and keeps low-risk structured work fast and deterministic.
+- The LLM interprets the question into typed facts and extracts policy rules; deterministic code evaluates those facts/rules so the verdict is inspectable and repeatable.
+- Rule results retain their source document and page. The category/document choice scopes the rule set used for combination.
+- The LLM writes an explanation but cannot override the application-combined result; citations are checked against retrieved chunks.
+- With no API key, deterministic regex decomposition/rule extraction and extractive answer mode keep the pipeline usable and report their fallback status.
+
+### Parallelism
+
+`AskPipeline.decisionPath` selects the top-scoring policy document and keeps rules from every rule-bearing document whose retrieval score is no more than 0.05 below that top score. Thus closely ranked documents covering the same question can jointly determine the result; lower-ranked documents are excluded. It runs each Boolean evaluation and the policy-text support score on a dedicated four-thread executor, waiting with configurable `DECISION_TIMEOUT_MS` (default 3000 ms). Extraction, decomposition, task failure, or timeout returns `NEEDS_REVIEW`, records a human-review usage event, and shows a friendly message instead of returning a server error.
+
+Comparison questions use this decision path only when retrieved policy rules and at least one fact matching a selected rule are available; otherwise they use the grounded-answer path. Sports-scholarship negations such as “I do not have a sports scholarship” and “no sports scholarship” are treated as the Boolean fact `false`: the exclusion does not trigger, so satisfying all other rules yields `ELIGIBLE`. If the question omits whether the applicant has a sports scholarship, that required fact is missing and the verdict is `NEEDS_REVIEW`.
+
+Each decision response includes a `rule` label explaining the tested condition. Exclusion labels explicitly state that a matching exclusion triggers `NOT_ELIGIBLE`. The generated explanation is checked against the deterministic verdict; a contradiction is replaced with the application-generated decision explanation.
+
+### Decision-flow example
+
+Question: “I'm a 2nd year student with GPA 8.2 and a sports scholarship, am I eligible for the merit scholarship?”
+
+```json
+{
+  "questionType": "MULTI_CONDITION_DECISION",
+  "facts": [
+    {"name": "gpa", "value": 8.2, "type": "NUMBER"},
+    {"name": "year", "value": 2, "type": "NUMBER"},
+    {"name": "sports_scholarship", "value": true, "type": "BOOLEAN"}
+  ],
+  "decisionsNeeded": ["BOOLEAN", "CHOICE", "SCORE"],
+  "missingFacts": [],
+  "source": "REGEX_FALLBACK"
+}
+```
+
+The corresponding fallback rules include `gpa >= 8.0` and the year range as separate `year >= 1` and `year <= 4` requirements, plus `sports_scholarship == true` as an exclusion. The triggered exclusion yields `NOT_ELIGIBLE`; each evaluated rule returns its source filename/page.
 
 ## Security and Isolation
 
@@ -102,6 +143,7 @@ BooleanDecision, ScoreDecision and ChoiceDecision are our **System 1 models**: d
 - Document queries require `org_id` plus document ID.
 - PDF files are stored under `uploads/{orgId}/{docId}.pdf` and have no public static route.
 - Regeneration replaces the token immediately.
+- `JWT_SECRET` must be set to a strong private value outside development; the built-in fallback is only for local demos. Never deploy with the fallback.
 
 ## API
 
@@ -109,6 +151,7 @@ BooleanDecision, ScoreDecision and ChoiceDecision are our **System 1 models**: d
 - `POST /api/auth/login`
 - `GET /api/org/me`
 - `GET /api/documents`
+- `GET /api/documents/{documentId}`
 - `POST /api/documents`
 - `DELETE /api/documents/{documentId}`
 - `GET /api/assistant`
@@ -118,6 +161,10 @@ BooleanDecision, ScoreDecision and ChoiceDecision are our **System 1 models**: d
 - `POST /api/ask`
 - `GET /a/{token}`
 - `GET /external_page.html`
+
+## Database schema and setup
+
+Hibernate creates/updates the relational schema from the JPA entities at startup (`spring.jpa.hibernate.ddl-auto: update`). The principal tables/entities are `Organization`, `UserAccount`, `Assistant`, `Document`, `KnowledgeChunk`, and `UsageEvent`; documents, chunks, and usage events are tenant-associated by `org_id`. Development defaults to file-backed H2 at `./data/assistant`. Set `DATABASE_URL`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD` to use PostgreSQL. There are no migration scripts yet; production deployments should add versioned migrations.
 
 ## Embed code
 
@@ -132,7 +179,7 @@ The dashboard returns this iframe pattern:
 </iframe>
 ```
 
-Replace `ASSISTANT_TOKEN` with the token obtained from `/api/assistant`. For the script form, `/embed.js` reads the `data-token` attribute and creates the iframe. Open `src/main/resources/static/external_page.html` in a browser only while Spring is running on port 8080, replace `REPLACE_WITH_ASSISTANT_TOKEN`, and then open `http://localhost:8080/external_page.html`.
+The dashboard creates an iframe URL using the current deployment origin and provides a copy button. Replace `ASSISTANT_TOKEN` with the token obtained from `/api/assistant`. For the script form, `/embed.js` reads the `data-token` attribute and creates the iframe. The external-page demo accepts an `assistantOrigin` query parameter; for example, use `?token=ASSISTANT_TOKEN&assistantOrigin=https%3A%2F%2Fassistant.example.com` when the assistant is deployed at `https://assistant.example.com`. Its source defaults to `http://localhost:8080` for local demos.
 
 ## Mandatory Limits
 
@@ -153,18 +200,20 @@ Replace `ASSISTANT_TOKEN` with the token obtained from `/api/assistant`. For the
 | PDF over 10 MB | 413 | PDF exceeds the 10 MB size limit |
 | More than 10 PDFs | 400 | Maximum of 10 PDFs reached |
 | PDF over 20 pages | 400 | PDF exceeds the 20 page limit |
-| Password-protected PDF | 400 | Password-protected PDFs are not supported |
 | Corrupt PDF | 422 | Invalid or corrupt PDF |
+| Encrypted PDF | 400 | Password-protected PDFs are not supported |
 | Scanned/empty-text PDF | 422 | Scanned or empty-text PDFs are not supported |
 | Document from another org | 404 | Document not found |
 | No relevant knowledge | 200 | The knowledge base does not contain information to answer this. |
-| LLM/API failure | 200 | Extractive mode answer with a notice that the app is running without an LLM |
+| LLM/API failure | 200 | Extractive fallback; `extractiveFallback=true` and the chat displays a notice |
+| Invalid LLM decomposition/rules JSON | 200 | Validated output is rejected; regex extraction is used and marked `REGEX_FALLBACK` |
+| Decision failure or timeout | 200 | `NEEDS_REVIEW`, friendly human-review message, and usage event recorded |
 
 ## Sample data and test questions
 
-`sample_data/northfield/` contains Northfield University's three PDFs: `Scholarship_Rules.pdf`, `Admissions_Guidelines.pdf`, and `Student_Handbook.pdf`. `sample_data/careplus/` contains CarePlus Health's `Leave_Policy.pdf`, `Claims_Procedure.pdf`, and `Benefits_Overview.pdf`. `sample_data/test_questions.json` contains at least 10 questions per organization.
+`sample_data/northfield/` contains 3 Northfield PDFs: `Scholarship_Rules.pdf`, `Admissions_Guidelines.pdf`, and `Student_Handbook.pdf`. `sample_data/careplus/` contains 3 CarePlus PDFs: `Leave_Policy.pdf`, `Claims_Procedure.pdf`, and `Benefits_Overview.pdf`. Together those are 6 organization-specific PDFs; there is one additional generic demo PDF in `sample_data/demo/`. `sample_data/test_questions.json` contains 20 questions total (10 per organization), including 2 labeled multi-condition, 2 comparison, and 2 out-of-scope questions.
 
-The multi-condition example is “I'm a 2nd year student with GPA 8.2 and a sports scholarship, am I eligible for the merit scholarship?” and exercises multiple structured decisions. The comparison examples also demonstrate the decision-capable path. The campus-mascot, Northfield-mascot, and similar questions are not in the knowledge base and should produce unable-to-answer responses.
+The Northfield multi-condition example is “I'm a 2nd year student with GPA 8.2 and a sports scholarship, am I eligible for the merit scholarship?” and exercises multiple structured decisions when relevant Northfield content has been indexed. A comparison question uses structured decisions only when retrieved policy rules and at least one matching question fact are present; otherwise it gets the normal grounded answer. The campus-mascot and Northfield-mascot questions are out of scope and should produce unable-to-answer responses.
 
 ## Additional Demo Resources
 
@@ -260,5 +309,7 @@ The same suite also demonstrates the required `orgId` guard: `retrieve(null, que
 
 - H2 is the development database; PostgreSQL is supported via environment variables.
 - OCR is not implemented.
-- The sample implementation uses an in-process vector map and should use a durable vector database in production.
-- BM25 persistence, async ingestion, rate limiting, refresh tokens, and observability should be added for production.
+- The in-memory vectors are rebuilt from persisted `KnowledgeChunk` rows at startup; uploaded PDFs do not need to be reprocessed after ordinary restarts.
+- In local runs, H2 and uploaded PDFs are stored on disk. Docker Compose persists H2 in a named volume and uploads in `./uploads`; removing those volumes/files loses those persisted records and bytes.
+- Regex fallback supports common numeric thresholds, year ranges, leave entitlements, and selected exclusions; broader policy-language coverage should be tested before production.
+- Async ingestion, rate limiting, refresh tokens, and observability should be added before production.

@@ -29,15 +29,18 @@ async function ask(){
       if(response.status>=500) message='The server could not answer this question. Please try again.';
       appendBubble('assistant',escapeHtml(message||'Unable to answer this question right now.'));return;
     }
-    if(!data.answered&&data.answer){appendBubble('assistant',escapeHtml(data.answer));return}
     const answer=escapeHtml(data.answer||'No answer was generated.');
     const refs=(data.references||[]).map(reference=>`<span>${escapeHtml(reference.file)} — Page ${escapeHtml(reference.page)}</span>`).join('');
     let details='';
-    if(data.decisions&&data.decisions.length){
-      const rows=data.decisions.map(decision=>`<div class="decision-row"><strong>${escapeHtml(decision.type)}</strong><span>Result: ${escapeHtml(decision.value == null?'Missing':String(decision.value))}<br>Confidence: ${Math.round((decision.confidence||0)*100)}%<br>${escapeHtml(decision.evidence||'')}</span></div>`).join('');
-      details=`<details class="decision-details"><summary>How this was decided</summary><div class="decision-list"><div><strong>Question type:</strong> ${escapeHtml(data.questionType||'unknown')}</div>${rows}<div><strong>Combined verdict:</strong> ${escapeHtml(data.verdict||'NEEDS_REVIEW')}</div></div></details>`;
+    if((data.decisions&&data.decisions.length)||data.decomposition){
+      const rows=data.decisions.map(decision=>`<div class="decision-row"><strong>${escapeHtml(decision.rule||decision.type)}</strong><span>${escapeHtml(decision.type)}<br>Result: ${escapeHtml(decision.value == null?'Missing':String(decision.value))}<br>Confidence: ${Math.round((decision.confidence||0)*100)}%<br>${escapeHtml(decision.evidence||'')}</span></div>`).join('');
+      const decomposition=data.decomposition;
+      const facts=decomposition?(decomposition.facts||[]).map(fact=>`<div class="decision-row"><strong>${escapeHtml(fact.name)} (${escapeHtml(fact.type)})</strong><span>${escapeHtml(JSON.stringify(fact.value))}</span></div>`).join(''):'';
+      const decompositionDetails=decomposition?`<div><strong>Decomposition source:</strong> ${escapeHtml(decomposition.source)}</div><div><strong>Facts:</strong></div>${facts||'<div>No facts extracted</div>'}<div><strong>Missing facts:</strong> ${escapeHtml((decomposition.missingFacts||[]).join(', ')||'None')}</div><div><strong>Decisions needed:</strong> ${escapeHtml((decomposition.decisionsNeeded||[]).join(', '))}</div>`:'';
+      details=`<details class="decision-details"><summary>How this was decided</summary><div class="decision-list"><div><strong>Question type:</strong> ${escapeHtml(data.questionType||'unknown')}</div>${decompositionDetails}${rows}<div><strong>Combined verdict:</strong> ${escapeHtml(data.verdict||'NEEDS_REVIEW')}</div></div></details>`;
     }
-    appendBubble('assistant',`${answer}${refs?`<div class="chips">${refs}</div>`:''}${details}`);
+    const notice=data.notice?`<div class="fallback-notice">${escapeHtml(data.notice)}</div>`:'';
+    appendBubble('assistant',`${notice}${answer}${refs?`<div class="chips">${refs}</div>`:''}${details}`);
   }catch(error){
     loading.remove();appendBubble('assistant','The server could not be reached. Check your connection or try again.');
   }finally{send.disabled=false}

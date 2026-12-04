@@ -1,5 +1,8 @@
 package com.example.assistant.service.retrieval;
 
+import com.example.assistant.domain.KnowledgeChunk;
+import com.example.assistant.repository.KnowledgeChunkRepository;
+import jakarta.annotation.PostConstruct;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -7,19 +10,47 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class RetrievalService {
+    private static final Set<String> STOP_WORDS = Set.of(
+            "a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "can", "could",
+            "did", "do", "does", "for", "from", "had", "has", "have", "he", "her", "here",
+            "hers", "him", "his", "how", "i", "if", "in", "into", "is", "it", "its", "me",
+            "my", "of", "on", "or", "our", "ours", "she", "that", "the", "their", "them",
+            "these", "they", "this", "those", "to", "too", "us", "was", "we", "were", "what",
+            "when", "where", "which", "who", "why", "will", "with", "would", "you", "your");
     private final EmbeddingClient embeddings;
+    private final KnowledgeChunkRepository chunks;
     private final Map<Long, List<IndexEntry>> vectorIndexes = new ConcurrentHashMap<>();
 
-    public RetrievalService(EmbeddingClient embeddings) { this.embeddings = embeddings; }
+    public RetrievalService(EmbeddingClient embeddings, KnowledgeChunkRepository chunks) {
+        this.embeddings = embeddings;
+        this.chunks = chunks;
+    }
 
     private record IndexEntry(RetrievedChunk chunk, float[] vector) {}
+    private record ScoredEntry(IndexEntry entry, double lexicalScore, double vectorScore) {}
+
+    @PostConstruct
+    public void rebuildIndex() {
+        vectorIndexes.clear();
+        for (KnowledgeChunk stored : chunks.findAllByOrderByIdAsc()) {
+            addToMemory(new RetrievedChunk(stored.getOrgId(), stored.getDocumentId(), stored.getFilename(),
+                    stored.getPage(), stored.getChunkIndex(), stored.getText(), 0.0));
+        }
+    }
 
     public void indexChunk(RetrievedChunk chunk) {
+        chunks.save(new KnowledgeChunk(chunk.orgId(), chunk.docId(), chunk.filename(), chunk.page(),
+                chunk.chunkIndex(), chunk.text()));
+        addToMemory(chunk);
+    }
+
+    private void addToMemory(RetrievedChunk chunk) {
         vectorIndexes.computeIfAbsent(chunk.orgId(), ignored -> Collections.synchronizedList(new ArrayList<>()))
                 .add(new IndexEntry(chunk, embeddings.embed(chunk.text())));
     }
 
     public void deleteDocument(Long orgId, Long documentId) {
+        chunks.deleteByOrgIdAndDocumentId(orgId, documentId);
         List<IndexEntry> entries = vectorIndexes.get(orgId);
         if (entries != null) entries.removeIf(entry -> entry.chunk().docId().equals(documentId));
     }
@@ -29,15 +60,20 @@ public class RetrievalService {
         float[] query = embeddings.embed(question);
         Map<String, RetrievedChunk> bm25 = new LinkedHashMap<>();
         List<IndexEntry> entries = vectorIndexes.getOrDefault(orgId, List.of());
+        List<ScoredEntry> candidates = new ArrayList<>();
 
         for (IndexEntry entry : entries) {
             RetrievedChunk chunk = entry.chunk();
-            double bm25Score = bm25Score(question, chunk.text());
+            double lexicalScore = bm25Score(question, chunk.text());
             double vectorScore = EmbeddingClient.cosine(query, entry.vector());
-            if (bm25Score <= 0.0 && vectorScore < 0.30) continue;
+            if (lexicalScore <= 0.0) continue;
+            candidates.add(new ScoredEntry(entry, lexicalScore, vectorScore));
+        }
 
-            double rrf = 1.0 / (60.0 + rank(entries, entry, bm25Score))
-                    + 1.0 / (60.0 + rank(entries, entry, vectorScore));
+        for (ScoredEntry candidate : candidates) {
+            double rrf = 1.0 / (60.0 + rank(candidates, candidate, true))
+                    + 1.0 / (60.0 + rank(candidates, candidate, false));
+            RetrievedChunk chunk = candidate.entry().chunk();
             bm25.merge(chunk.docId() + ":" + chunk.page() + ":" + chunk.chunkIndex(),
                     chunk.withScore(rrf), (left, right) -> right);
         }
@@ -53,17 +89,25 @@ public class RetrievalService {
     }
 
     private double bm25Score(String question, String text) {
-        Set<String> terms = new HashSet<>(Arrays.asList(question.toLowerCase(Locale.ROOT).split("\\s+")));
+        Set<String> terms = meaningfulTokens(question);
         double score = 0;
-        String[] words = text.toLowerCase(Locale.ROOT).split("\\s+");
-        for (String term : terms) for (String word : words) if (term.equals(word)) score += 1.0;
+        for (String word : meaningfulTokens(text)) if (terms.contains(word)) score += 1.0;
         return score;
     }
 
-    private int rank(List<IndexEntry> entries, IndexEntry target, double targetScore) {
+    private Set<String> meaningfulTokens(String text) {
+        Set<String> tokens = new HashSet<>();
+        for (String token : text.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
+            if (token.length() > 2 && !STOP_WORDS.contains(token)) tokens.add(token);
+        }
+        return tokens;
+    }
+
+    private int rank(List<ScoredEntry> entries, ScoredEntry target, boolean lexical) {
+        double targetScore = lexical ? target.lexicalScore() : target.vectorScore();
         int rank = 1;
-        for (IndexEntry entry : entries) {
-            double score = entry == target ? targetScore : 0;
+        for (ScoredEntry entry : entries) {
+            double score = lexical ? entry.lexicalScore() : entry.vectorScore();
             if (score > targetScore) rank++;
         }
         return rank;
