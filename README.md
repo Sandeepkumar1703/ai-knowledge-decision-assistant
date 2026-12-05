@@ -1,6 +1,6 @@
 # AI Knowledge & Decision Assistant
 
-A multi-tenant knowledge assistant built with Java 21, Spring Boot 3, H2/PostgreSQL, PDFBox, deterministic local retrieval, optional Anthropic answer generation, and a plain HTML/JavaScript frontend.
+A multi-tenant knowledge assistant built with Java 21, Spring Boot 3, H2/PostgreSQL, PDFBox, and a plain HTML/JavaScript frontend. Retrieval combines all-MiniLM embeddings with lexical overlap using reciprocal-rank fusion (RRF), with hashed embeddings as a fallback; answers can optionally use Anthropic.
 
 ## Prerequisites
 
@@ -27,6 +27,24 @@ mvn spring-boot:run
 
 Open `http://localhost:8080`. `ANTHROPIC_API_KEY` is optional.
 
+### macOS and Linux
+
+On macOS, select an installed Java 21 JDK and start the application:
+
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 21)
+export PATH="$JAVA_HOME/bin:$PATH"
+mvn spring-boot:run
+```
+
+On Linux, set `JAVA_HOME` to the installed Java 21 JDK:
+
+```bash
+export JAVA_HOME=/path/to/jdk-21
+export PATH="$JAVA_HOME/bin:$PATH"
+mvn spring-boot:run
+```
+
 ### Running without an LLM key
 
 The app runs without `ANTHROPIC_API_KEY`. For decision questions, regex patterns extract facts from the question and policy rules from retrieved passages; the response reports `decomposition.source: REGEX_FALLBACK`. Answers use short extractive passages with file and page citations, and the chat indicates that the LLM is unavailable.
@@ -48,6 +66,12 @@ $env:ANTHROPIC_API_KEY=""
 ```
 
 `.env.example` documents the available settings. Docker Compose can also read matching shell variables. For local H2 development, only `JWT_SECRET` and optionally `ANTHROPIC_API_KEY` need to be set.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `EMBEDDINGS_MODE` | `langchain4j` | Selects MiniLM embeddings; initialization failures fall back to `hashed`. |
+| `CONFIDENCE_THRESHOLD` | `0.6` | Minimum retrieval confidence required to answer. |
+| `DECISION_TIMEOUT_MS` | `3000` | Maximum time allowed for structured decision checks. |
 
 ## Docker
 
@@ -167,20 +191,22 @@ The corresponding fallback rules include `gpa >= 8.0` and the year range as sepa
 
 ## API
 
-- `POST /api/auth/register`
-- `POST /api/auth/login`
-- `GET /api/org/me`
-- `GET /api/documents`
-- `GET /api/documents/{documentId}`
-- `POST /api/documents`
-- `DELETE /api/documents/{documentId}`
-- `GET /api/assistant`
-- `POST /api/assistant/regenerate`
-- `GET /api/assistant/embed-code` (returns `iframe` and `script` snippets generated from the shared iframe template)
-- `GET /api/usage`
-- `POST /api/ask`
-- `GET /a/{token}`
-- `GET /external_page.html`
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `POST` | `/api/auth/register` | Public | Register an organization and admin account. |
+| `POST` | `/api/auth/login` | Public | Authenticate an admin account. |
+| `GET` | `/api/org/me` | Admin JWT | Get the authenticated organization's profile. |
+| `GET` | `/api/documents` | Admin JWT | List the organization's documents. |
+| `GET` | `/api/documents/{documentId}` | Admin JWT | Get one organization-owned document. |
+| `POST` | `/api/documents` | Admin JWT | Upload and process a PDF. |
+| `DELETE` | `/api/documents/{documentId}` | Admin JWT | Delete one organization-owned document. |
+| `GET` | `/api/assistant` | Admin JWT | Get assistant settings and its public token. |
+| `POST` | `/api/assistant/regenerate` | Admin JWT | Regenerate the public assistant token. |
+| `GET` | `/api/assistant/embed-code` | Admin JWT | Get `iframe` and `script` embed snippets. |
+| `GET` | `/api/usage` | Admin JWT | Get organization usage counts. |
+| `POST` | `/api/ask` | Assistant token in request body | Ask a public assistant a question. |
+| `GET` | `/a/{token}` | Public assistant token in URL | Load the public chat page. |
+| `GET` | `/external_page.html` | Public | Load the external-page embed demo. |
 
 ## Database schema and setup
 
@@ -191,7 +217,7 @@ JPA entities create/update the schema automatically at startup (`spring.jpa.hibe
 The dashboard and `GET /api/assistant/embed-code` use one shared generator and return this responsive iframe pattern (the endpoint substitutes the deployment origin and token):
 
 ```html
-<iframe src="http://localhost:8080/a/ASSISTANT_TOKEN" title="AI Assistant" style="border:0;width:100%;max-width:420px;height:600px;"></iframe>
+<iframe src="http://localhost:8080/a/ASSISTANT_TOKEN" title="AI Assistant" style="border:0;width:100%;max-width:480px;height:min(600px,80vh);min-height:360px;"></iframe>
 ```
 
 The dashboard copies the `iframe` field returned by the endpoint. The generated `script` field includes the same iframe markup encoded in `data-iframe`; `/embed.js` decodes and inserts that markup, so the script and iframe snippets share the same source, title, and style. The endpoint keeps the existing `iframe` and `script` response fields. The external-page demo is [`src/main/resources/static/external_page.html`](src/main/resources/static/external_page.html); it accepts `?token=ASSISTANT_TOKEN&assistantOrigin=https%3A%2F%2Fassistant.example.com` for a deployed assistant and defaults to `http://localhost:8080` for local demos.
@@ -225,97 +251,44 @@ Other validated request and upload cases:
 | Empty question / question over 2000 characters | 400 | `Question cannot be empty` / `Question is limited to 2000 characters` |
 | Non-PDF / over 10 MB / more than 10 PDFs / over 20 pages | 400 / 413 / 400 / 400 | `Only PDF files are accepted` / `PDF exceeds the 10 MB size limit` / `Maximum of 10 PDFs reached` / `PDF exceeds the 20 page limit` |
 | Corrupt, encrypted, or scanned/empty-text PDF | 422 / 400 / 422 | `Invalid or corrupt PDF` / `Password-protected PDFs are not supported` / `Scanned or empty-text PDFs are not supported` |
+| PDF processing fails after upload begins | 422 | `Invalid or corrupt PDF`; failed records include a failure reason and the stored file/index content is cleaned up |
 | Document belongs to another organization | 404 | `Document not found` |
 | LLM unavailable or answer generation fails | 200 | Extractive answer with an extractive-fallback notice |
 | Invalid LLM extraction JSON | 200 | Rejected; regex fallback is used and marked `REGEX_FALLBACK` |
 
 ## Sample data and test questions
 
-`sample_data/northfield/` contains `Scholarship_Rules.pdf`, `Admissions_Guidelines.pdf`, and `Student_Handbook.pdf`. `sample_data/careplus/` contains `Leave_Policy.pdf`, `Claims_Procedure.pdf`, and `Benefits_Overview.pdf`; `sample_data/demo/` contains `Northfield_University_Sample_Knowledge_Base.pdf`. `sample_data/test_questions.json` has 26 questions, 13 per organization.
+The test dataset uses:
 
-The file labels two questions `multi_condition_decision`: Northfield's second-year/GPA/sports-scholarship eligibility question and CarePlus's question asking about Northfield's merit scholarship. The Northfield scholarship question is the multi-decision example: with matching Northfield content indexed, it exercises Boolean, Choice, and Score decisions. The CarePlus question about Northfield is not in CarePlus's knowledge base and should receive the no-relevant-knowledge response. Eight questions are labeled `out_of_scope`, including the campus mascot and the cafeteria menu, bus pass, and parking fee questions for both organizations. The classifier has no explicit out-of-scope branch; these are rejected when retrieval confidence is below the configured threshold. The dataset also includes two comparisons and generic direct-question placeholders. `SampleQuestionsTests` uploads the sample PDFs and exercises all 26 questions.
+- `sample_data/greenfield/`: `Fee_Structure.pdf`, `Hostel_Rules.pdf`, and `Scholarship_Rules.pdf`.
+- `sample_data/metrocare/`: `Claims_Procedure.pdf`, `Leave_Policy.pdf`, and `Visitor_Policy.pdf`.
+- `sample_data/demo/Northfield_University_Sample_Knowledge_Base.pdf` remains available for the separate demo.
 
-## Additional Demo Resources
+`sample_data/test_questions.json` contains 28 questions: QA1–QA16 for Greenfield College and QB1–QB12 for Metro Care Hospital. `SampleQuestionsTests` uploads the six organization PDFs and runs all 28 questions.
 
-This repository also includes supplementary resources to help developers, testers, and reviewers understand and evaluate KnowlyAI.
+- Multi-condition questions: QA7–QA12 and QB7–QB9.
+- Questions expected to require multiple structured decision checks: QA7–QA12 exercise the scholarship eligibility path (Boolean, Choice, and Score); QB7–QB9 check the separate service-years and performance-rating rules for Extended Leave. QA12 is expected to return `NEEDS_REVIEW` because the sports-scholarship fact is missing.
+- Out of scope: QA13–QA14 and QB10.
+- Isolation: QA15–QA16 ask for Metro Care information from Greenfield; QB11–QB12 ask for Greenfield information from Metro Care. The JSON uses the existing `out_of_scope` type for these isolation cases too.
 
-### 1. API Testing Guide
+The out-of-scope and isolation questions should receive the no-relevant-knowledge response without references. The TEST_CASES guide notes that QB7–QB9 can expose gaps in rule extraction; any mismatch should be reported as a finding rather than changing the expected result.
 
-**File:** `docs/KnowlyAI_API_Testing_Guide.pdf`
+## API Testing Guide
 
-The API Testing Guide provides practical instructions for testing the application's endpoints and validating its functionality.
+The optional API testing guide is available at [docs/KnowlyAI_API_Testing_Guide.pdf](docs/KnowlyAI_API_Testing_Guide.pdf).
 
-It covers:
+## Production improvements
 
-- Organization registration and login
-- JWT authentication
-- Organization profile and details
-- PDF document upload and deletion
-- Assistant token generation and regeneration
-- Public question-answering API
-- Usage tracking API
-- Multi-tenant security and organization isolation
-- API testing commands
-- End-to-end testing checklist
-
-### 2. Sample Knowledge Base PDF
-
-**File:** `sample_data/demo/Northfield_University_Sample_Knowledge_Base.pdf`
-
-This is a fictional university policy document provided for demonstration and testing purposes.
-
-It contains:
-
-- Merit scholarship eligibility criteria
-- Sports scholarship eligibility criteria
-- GPA and academic-year requirements
-- Scholarship application procedures
-- Student support information
-- Frequently asked questions
-
-### 3. How to Run the Demo
-
-Follow these steps to test the sample knowledge base:
-
-1. Clone this repository.
-2. Start the application using the setup instructions above.
-3. Open `http://localhost:8080` in your browser.
-4. Register a new organization or sign in.
-5. Navigate to the **Knowledge Base** section.
-6. Upload `Northfield_University_Sample_Knowledge_Base.pdf`.
-7. Wait for the document processing and indexing to complete.
-8. Navigate to the **Assistant** section.
-9. Generate or retrieve your assistant URL.
-10. Open the public assistant page.
-11. Ask questions based on the uploaded university policy document.
-
-### 4. What Reviewers Can Test
-
-The sample knowledge base can be used to evaluate:
-
-- PDF upload and text extraction
-- Knowledge-base indexing and retrieval
-- Direct factual questions
-- Policy-related questions
-- Procedural questions
-- Boolean decision components
-- Score-based decision components
-- Choice-based decision components
-- `ELIGIBLE`, `NOT_ELIGIBLE`, and `NEEDS_REVIEW` outcomes
-- Document citations and page references
-- Out-of-scope question handling
-
-### 5. Important Notes
-
-- The sample university, policies, scholarship rules, and eligibility criteria are fictional.
-- These resources are intended exclusively for software testing and demonstration.
-- They must not be treated as real university regulations.
-- Each organization's uploaded documents must remain isolated from other organizations.
-- The API Testing Guide is included to help developers and reviewers reproduce the application's functionality.
+- Add versioned database migrations and a production database backup/restore procedure.
+- Replace the in-memory retrieval index with durable vector/index storage and define reindexing behavior.
+- Add asynchronous document ingestion, retries, and operational status reporting for larger workloads.
+- Add OCR for scanned PDFs, with explicit confidence and review handling.
+- Add API rate limits, structured metrics, tracing, and security/audit monitoring.
+- Store secrets in a managed secret store and enforce a deployment-specific JWT secret.
 
 ## Tests
 
-`mvn test` currently reports **65 tests, 0 failures, 0 errors, 0 skipped**. The JUnit 5 and MockMvc tests cover authentication and public-route rules, tenant isolation for usage/documents/assistant settings/retrieval, upload limits and PDF processing, deterministic decisions and extraction fallbacks, embedding initialization and hashed fallback, all 26 sample questions with LangChain4j, references/answer fallback, embed-code consistency, and persisted retrieval/chunk deletion.
+`mvn test` runs the JUnit 5 and MockMvc tests covering authentication and public-route rules, tenant isolation for usage/documents/assistant settings/retrieval, upload limits and PDF processing, deterministic decisions and extraction fallbacks, embedding initialization and hashed fallback, all 28 sample questions with LangChain4j, references/answer fallback, embed-code consistency, and persisted retrieval/chunk deletion.
 
 Run the cross-tenant check directly with:
 

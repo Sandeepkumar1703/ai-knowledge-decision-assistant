@@ -10,7 +10,7 @@
 </head>
 <body>
 <main class="chat-shell">
-  <header class="chat-header">Assistant</header>
+  <header class="chat-header" data-organization-name="">Assistant</header>
   <section class="messages" id="messages" aria-live="polite">
     <div class="bubble assistant">Ask a question about this organization's knowledge base.</div>
   </section>
@@ -23,6 +23,9 @@
 function escapeHtml(value){const element=document.createElement('div');element.textContent=value==null?'':String(value);return element.innerHTML}
 const pathToken=decodeURIComponent(location.pathname.replace(/^\/a\/|\/$/g,''));
 const token=new URLSearchParams(location.search).get('token')||pathToken;
+const chatHeader=document.querySelector('.chat-header');
+const organizationName=chatHeader.dataset.organizationName;
+chatHeader.textContent=organizationName&&organizationName.trim()?organizationName:'Assistant';
 const messages=document.querySelector('#messages');
 const question=document.querySelector('#question');
 const send=document.querySelector('#send');

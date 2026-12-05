@@ -1,135 +1,145 @@
 {
-  "northfield": [
+  "greenfield": [
     {
-      "question": "What GPA is required for the merit scholarship?",
+      "question": "What is the minimum GPA for the Merit Scholarship?",
+      "type": "direct_info",
+      "multi": false
+    },
+    {
+      "question": "Can a first-year student apply for the Merit Scholarship?",
       "type": "policy",
       "multi": false
     },
     {
-      "question": "How do applicants submit an admissions appeal?",
+      "question": "How do I get a fee refund?",
       "type": "procedural",
       "multi": false
     },
     {
-      "question": "I'm a 2nd year student with GPA 8.2 and a sports scholarship, am I eligible for the merit scholarship?",
-      "type": "multi_condition_decision",
-      "multi": true
+      "question": "How do I apply for a hostel room?",
+      "type": "procedural",
+      "multi": false
     },
     {
-      "question": "Compare merit scholarship renewal and initial admission requirements.",
+      "question": "What is the hostel curfew time?",
+      "type": "direct_info",
+      "multi": false
+    },
+    {
+      "question": "Compare the hostel fee and the day-scholar fee.",
       "type": "comparison",
       "multi": true
     },
     {
-      "question": "What is the campus mascot?",
+      "question": "I am a second-year student with a GPA of 8.2 and I already have a full sports scholarship. Am I eligible for the Merit Scholarship?",
+      "type": "multi_condition_decision",
+      "multi": true
+    },
+    {
+      "question": "I am a second-year student with a GPA of 8.2 and I do not have a sports scholarship. Am I eligible for the Merit Scholarship?",
+      "type": "multi_condition_decision",
+      "multi": true
+    },
+    {
+      "question": "I am a third-year student with a GPA of 7.2 and I do not have a sports scholarship. Am I eligible for the Merit Scholarship?",
+      "type": "multi_condition_decision",
+      "multi": true
+    },
+    {
+      "question": "I am a fifth-year student with a GPA of 9.0 and I do not have a sports scholarship. Am I eligible for the Merit Scholarship?",
+      "type": "multi_condition_decision",
+      "multi": true
+    },
+    {
+      "question": "I am a fourth-year student with a GPA of exactly 8.0 and I do not have a sports scholarship. Am I eligible for the Merit Scholarship?",
+      "type": "multi_condition_decision",
+      "multi": true
+    },
+    {
+      "question": "I am a second-year student with a GPA of 8.2. Am I eligible for the Merit Scholarship?",
+      "type": "multi_condition_decision",
+      "multi": true
+    },
+    {
+      "question": "What is the cafeteria menu today?",
       "type": "out_of_scope",
       "multi": false
     },
     {
-      "question": "What is the cafeteria menu?",
+      "question": "What is the cost of the bus pass?",
       "type": "out_of_scope",
       "multi": false
     },
     {
-      "question": "How do I get a bus pass?",
+      "question": "How do I file a medical claim?",
       "type": "out_of_scope",
       "multi": false
     },
     {
-      "question": "What is the parking fee?",
+      "question": "What are the hospital visiting hours?",
       "type": "out_of_scope",
-      "multi": false
-    },
-    {
-      "question": "Northfield direct question 1",
-      "type": "direct_info",
-      "multi": false
-    },
-    {
-      "question": "Northfield direct question 2",
-      "type": "direct_info",
-      "multi": false
-    },
-    {
-      "question": "Northfield direct question 3",
-      "type": "direct_info",
-      "multi": false
-    },
-    {
-      "question": "Northfield direct question 4",
-      "type": "direct_info",
-      "multi": false
-    },
-    {
-      "question": "Northfield direct question 5",
-      "type": "direct_info",
       "multi": false
     }
   ],
-  "careplus": [
+  "metrocare": [
     {
-      "question": "How long is medical leave?",
+      "question": "How many days of annual leave do employees get?",
+      "type": "direct_info",
+      "multi": false
+    },
+    {
+      "question": "When is a medical certificate required for sick leave?",
       "type": "policy",
       "multi": false
     },
     {
-      "question": "What documents are required for a claim?",
+      "question": "How do I file a medical claim?",
       "type": "procedural",
       "multi": false
     },
     {
-      "question": "I'm a year 2 employee with 8.2 GPA, am I eligible for Northfield's merit scholarship?",
-      "type": "multi_condition_decision",
-      "multi": true
+      "question": "What is the cashless treatment limit?",
+      "type": "direct_info",
+      "multi": false
     },
     {
-      "question": "Compare emergency visit coverage and preventive care coverage.",
+      "question": "What are the visiting hours?",
+      "type": "direct_info",
+      "multi": false
+    },
+    {
+      "question": "Compare annual leave and sick leave days.",
       "type": "comparison",
       "multi": true
     },
     {
-      "question": "What is Northfield's mascot?",
+      "question": "I have 4 years of service and a performance rating of 4. Am I eligible for Extended Leave?",
+      "type": "multi_condition_decision",
+      "multi": true
+    },
+    {
+      "question": "I have 2 years of service and a performance rating of 4. Am I eligible for Extended Leave?",
+      "type": "multi_condition_decision",
+      "multi": true
+    },
+    {
+      "question": "I have 5 years of service and a performance rating of 2. Am I eligible for Extended Leave?",
+      "type": "multi_condition_decision",
+      "multi": true
+    },
+    {
+      "question": "What is the parking fee for staff?",
       "type": "out_of_scope",
       "multi": false
     },
     {
-      "question": "What is the cafeteria menu?",
+      "question": "What is the minimum GPA for the Merit Scholarship?",
       "type": "out_of_scope",
       "multi": false
     },
     {
-      "question": "How do I get a bus pass?",
+      "question": "What is the hostel curfew time?",
       "type": "out_of_scope",
-      "multi": false
-    },
-    {
-      "question": "What is the parking fee?",
-      "type": "out_of_scope",
-      "multi": false
-    },
-    {
-      "question": "CarePlus direct question 1",
-      "type": "direct_info",
-      "multi": false
-    },
-    {
-      "question": "CarePlus direct question 2",
-      "type": "direct_info",
-      "multi": false
-    },
-    {
-      "question": "CarePlus direct question 3",
-      "type": "direct_info",
-      "multi": false
-    },
-    {
-      "question": "CarePlus direct question 4",
-      "type": "direct_info",
-      "multi": false
-    },
-    {
-      "question": "CarePlus direct question 5",
-      "type": "direct_info",
       "multi": false
     }
   ]

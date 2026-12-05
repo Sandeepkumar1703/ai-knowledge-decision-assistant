@@ -12,8 +12,10 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -27,6 +29,13 @@ class SampleQuestionsTests {
     @Test
     void sampleQuestionsRunAndOutOfScopeQueriesAreRejected() throws Exception {
         JsonNode sampleQuestions = mapper.readTree(Path.of("sample_data", "test_questions.json").toFile());
+        Map<String, Integer> expectedQuestionCounts = Map.of("greenfield", 16, "metrocare", 12);
+        assertEquals(expectedQuestionCounts.size(), sampleQuestions.size(), "sample organization count");
+        for (var expected : expectedQuestionCounts.entrySet()) {
+            assertTrue(sampleQuestions.has(expected.getKey()), "missing sample organization " + expected.getKey());
+            assertEquals(expected.getValue(), sampleQuestions.path(expected.getKey()).size(),
+                    expected.getKey() + " question count");
+        }
 
         var organizations = sampleQuestions.fields();
         while (organizations.hasNext()) {

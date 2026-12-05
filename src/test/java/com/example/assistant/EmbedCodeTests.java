@@ -27,7 +27,7 @@ class EmbedCodeTests {
     @Test
     void endpointDashboardAndScriptUseTheSameResponsiveIframeMarkup() throws Exception {
         String registration = mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"orgName\":\"Embed Test\",\"email\":\"embed-test@example.org\","
+                        .content("{\"orgName\":\"Embed & Test\",\"email\":\"embed-test@example.org\","
                                 + "\"password\":\"password123\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         String adminToken = mapper.readTree(registration).get("accessToken").asText();
@@ -40,7 +40,8 @@ class EmbedCodeTests {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String publicToken = mapper.readTree(assistantToken).get("publicToken").asText();
         String expected = "<iframe src=\"http://localhost/a/" + publicToken
-                + "\" title=\"AI Assistant\" style=\"border:0;width:100%;max-width:420px;height:600px;\"></iframe>";
+                + "\" title=\"AI Assistant\" style=\"border:0;width:100%;max-width:480px;"
+                + "height:min(600px,80vh);min-height:360px;\"></iframe>";
 
         assertEquals(expected, code.get("iframe").asText());
         Matcher encoded = Pattern.compile("data-iframe=\"([A-Za-z0-9+/=]+)\"")
@@ -52,6 +53,17 @@ class EmbedCodeTests {
                 .andReturn().getResponse().getContentAsString();
         org.junit.jupiter.api.Assertions.assertTrue(script.contains("dataset.iframe"));
         org.junit.jupiter.api.Assertions.assertTrue(script.contains("document.importNode"));
+
+        String chatPage = mvc.perform(get("/a/{token}", publicToken))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertTrue(chatPage.contains(
+                "data-organization-name=\"Embed &amp; Test\""));
+        org.junit.jupiter.api.Assertions.assertTrue(chatPage.contains(
+                "chatHeader.textContent=organizationName&&organizationName.trim()?organizationName:'Assistant'"));
+
+        String standaloneChatPage = mvc.perform(get("/chat.html"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertTrue(standaloneChatPage.contains("data-organization-name=\"\""));
     }
 
     @Test
@@ -60,6 +72,7 @@ class EmbedCodeTests {
                 .andReturn().getResponse().getContentAsString().trim();
 
         assertEquals("<iframe src=\"{{src}}\" title=\"AI Assistant\" "
-                + "style=\"border:0;width:100%;max-width:420px;height:600px;\"></iframe>", template);
+                + "style=\"border:0;width:100%;max-width:480px;height:min(600px,80vh);min-height:360px;\"></iframe>",
+                template);
     }
 }
