@@ -1,0 +1,65 @@
+package com.example.assistant;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class EmbedCodeTests {
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper mapper;
+
+    @Test
+    void endpointDashboardAndScriptUseTheSameResponsiveIframeMarkup() throws Exception {
+        String registration = mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orgName\":\"Embed Test\",\"email\":\"embed-test@example.org\","
+                                + "\"password\":\"password123\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String adminToken = mapper.readTree(registration).get("accessToken").asText();
+
+        JsonNode code = mapper.readTree(mvc.perform(get("/api/assistant/embed-code")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String assistantToken = mvc.perform(get("/api/assistant")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String publicToken = mapper.readTree(assistantToken).get("publicToken").asText();
+        String expected = "<iframe src=\"http://localhost/a/" + publicToken
+                + "\" title=\"AI Assistant\" style=\"border:0;width:100%;max-width:420px;height:600px;\"></iframe>";
+
+        assertEquals(expected, code.get("iframe").asText());
+        Matcher encoded = Pattern.compile("data-iframe=\"([A-Za-z0-9+/=]+)\"")
+                .matcher(code.get("script").asText());
+        org.junit.jupiter.api.Assertions.assertTrue(encoded.find());
+        assertEquals(expected, new String(Base64.getDecoder().decode(encoded.group(1)), StandardCharsets.UTF_8));
+
+        String script = mvc.perform(get("/embed.js")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertTrue(script.contains("dataset.iframe"));
+        org.junit.jupiter.api.Assertions.assertTrue(script.contains("document.importNode"));
+    }
+
+    @Test
+    void sharedIframeTemplateHasTheCanonicalResponsiveAttributes() throws Exception {
+        String template = mvc.perform(get("/iframe-template.html")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString().trim();
+
+        assertEquals("<iframe src=\"{{src}}\" title=\"AI Assistant\" "
+                + "style=\"border:0;width:100%;max-width:420px;height:600px;\"></iframe>", template);
+    }
+}

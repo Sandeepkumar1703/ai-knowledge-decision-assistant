@@ -26,6 +26,21 @@
       "multi": false
     },
     {
+      "question": "What is the cafeteria menu?",
+      "type": "out_of_scope",
+      "multi": false
+    },
+    {
+      "question": "How do I get a bus pass?",
+      "type": "out_of_scope",
+      "multi": false
+    },
+    {
+      "question": "What is the parking fee?",
+      "type": "out_of_scope",
+      "multi": false
+    },
+    {
       "question": "Northfield direct question 1",
       "type": "direct_info",
       "multi": false
@@ -74,6 +89,21 @@
     },
     {
       "question": "What is Northfield's mascot?",
+      "type": "out_of_scope",
+      "multi": false
+    },
+    {
+      "question": "What is the cafeteria menu?",
+      "type": "out_of_scope",
+      "multi": false
+    },
+    {
+      "question": "How do I get a bus pass?",
+      "type": "out_of_scope",
+      "multi": false
+    },
+    {
+      "question": "What is the parking fee?",
       "type": "out_of_scope",
       "multi": false
     },

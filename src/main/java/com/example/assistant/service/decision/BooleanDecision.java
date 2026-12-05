@@ -21,7 +21,7 @@ public class BooleanDecision implements Decision<Boolean> {
         };
         String source = in.chunks().isEmpty() ? "No retrieved source" :
                 in.chunks().get(0).filename() + " — Page " + in.chunks().get(0).page();
-        return new DecisionResult<>("boolean", value, in.chunks().isEmpty() ? 0.0 : 0.95, source);
+        return new DecisionResult<>("boolean", value, 1.0, source);
     }
 
     public DecisionResult<Boolean> evaluate(PolicyRule rule, Decomposition.Fact fact) {
@@ -42,7 +42,8 @@ public class BooleanDecision implements Decision<Boolean> {
                 case "IN" -> expected.isArray() && contains(expected, actual);
                 default -> throw new IllegalArgumentException("Unsupported policy operator");
             };
-            return new DecisionResult<>("boolean:" + rule.field(), value, 0.95, evidence);
+            // A definite rule evaluation has confidence 1.0; missing or un-evaluable facts have 0.0.
+            return new DecisionResult<>("boolean:" + rule.field(), value, 1.0, evidence);
         } catch (RuntimeException ex) {
             return new DecisionResult<>("boolean:" + rule.field(), null, 0.0,
                     "Fact could not be evaluated; " + evidence);

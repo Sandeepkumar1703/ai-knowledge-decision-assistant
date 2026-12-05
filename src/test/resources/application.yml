@@ -7,6 +7,11 @@ spring:
     hibernate:
       ddl-auto: create-drop
 app:
+  upload-directory: target/test-uploads
+  embeddings:
+    mode: ${EMBEDDINGS_MODE:langchain4j}
+  retrieval:
+    confidence-threshold: ${CONFIDENCE_THRESHOLD:0.6}
   jwt:
     secret: test-secret-key-that-is-long-enough-for-hmac-sha256-authentication
     expiration-minutes: 480

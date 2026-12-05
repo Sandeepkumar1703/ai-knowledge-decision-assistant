@@ -17,6 +17,8 @@ public class DecompositionService {
     private static final Set<String> DECOMPOSITION_FIELDS =
             Set.of("questionType", "facts", "decisionsNeeded", "missingFacts");
     private static final Set<String> FACT_FIELDS = Set.of("name", "value", "type");
+    private static final Map<String, Integer> ORDINAL_YEARS = Map.of(
+            "first", 1, "second", 2, "third", 3, "fourth", 4, "fifth", 5, "sixth", 6);
     private final LlmClient llm;
     private final ObjectMapper mapper;
 
@@ -47,7 +49,10 @@ public class DecompositionService {
     public Decomposition withRuleRequirements(Decomposition decomposition, List<PolicyRule> rules) {
         Set<String> facts = new HashSet<>();
         decomposition.facts().forEach(fact -> facts.add(normalize(fact.name())));
-        LinkedHashSet<String> missing = new LinkedHashSet<>(decomposition.missingFacts());
+        LinkedHashSet<String> missing = new LinkedHashSet<>();
+        for (String missingFact : decomposition.missingFacts()) {
+            if (!facts.contains(normalize(missingFact))) missing.add(missingFact);
+        }
         for (PolicyRule rule : rules) {
             if (!facts.contains(normalize(rule.field()))) missing.add(rule.field());
         }
@@ -161,15 +166,12 @@ public class DecompositionService {
             }
         }
         if (seen.add("gpa")) {
-            JsonNode gpa = numberFact(question, "(?:gpa|grade point average)\\s*(?:is|of|=)?\\s*([0-9]+(?:\\.[0-9]+)?)");
+            JsonNode gpa = gpaFact(question);
             if (gpa != null) facts.add(new Decomposition.Fact("gpa", gpa, "NUMBER"));
         }
         if (seen.add("year")) {
-            JsonNode year = numberFact(question, "(?:([1-9][0-9]*)\\s*(?:st|nd|rd|th)?\\s+year|year\\s*(?:is|=)?\\s*([1-9][0-9]*))");
-            if (year != null) {
-                JsonNode numeric = year.isArray() ? year.get(0) : year;
-                facts.add(new Decomposition.Fact("year", numeric, "NUMBER"));
-            }
+            JsonNode year = yearFact(question);
+            if (year != null) facts.add(new Decomposition.Fact("year", year, "NUMBER"));
         }
         return new Decomposition(type.name(), facts,
                 List.of(Decomposition.DecisionKind.BOOLEAN, Decomposition.DecisionKind.CHOICE,
@@ -184,6 +186,9 @@ public class DecompositionService {
             return booleanValue == null ? null : mapper.getNodeFactory().booleanNode(booleanValue);
         }
         if (expected.isNumber()) {
+            if (field.equals("gpa")) return gpaFact(question);
+            if (field.equals("year")) return yearFact(question);
+            if (field.equals("years_of_service")) return serviceYearsFact(question);
             String fieldPattern = fieldPattern(field);
             Matcher adjacent = Pattern.compile("(?i)" + fieldPattern
                     + "\\s*(?:is|of|=|:)?\\s*([0-9]+(?:\\.[0-9]+)?)").matcher(question);
@@ -192,10 +197,6 @@ public class DecompositionService {
             if (duration != null) {
                 Matcher durationMatcher = Pattern.compile("(?i)" + duration).matcher(question);
                 if (durationMatcher.find()) return mapper.getNodeFactory().numberNode(Double.parseDouble(durationMatcher.group(1)));
-            }
-            if (field.equals("year")) {
-                JsonNode year = numberFact(question, "(?:([1-9][0-9]*)\\s*(?:st|nd|rd|th)?\\s+year|year\\s*(?:is|=)?\\s*([1-9][0-9]*))");
-                if (year != null) return year.isArray() ? year.get(0) : year;
             }
             return null;
         }
@@ -218,11 +219,33 @@ public class DecompositionService {
         return !Pattern.compile("(?i)\\b(?:no|not|without|don't|do not|doesn't|does not)\\b.{0,30}\\b" + fieldPattern(field)).matcher(question).find();
     }
 
-    private JsonNode numberFact(String question, String regex) {
-        Matcher matcher = Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(question);
+    private JsonNode gpaFact(String question) {
+        Matcher matcher = Pattern.compile("(?i)\\b(?:(?:cgpa|gpa|grade point average|grade average)\\s*"
+                + "(?:(?:is|of|=|:)\\s*)?(?:(?:exactly|about|approximately|around)\\s*)?"
+                + "([0-9]+(?:\\.[0-9]+)?)|([0-9]+(?:\\.[0-9]+)?)\\s*(?:cgpa|gpa|grade average)\\b)")
+                .matcher(question);
         if (!matcher.find()) return null;
         String number = matcher.group(1) == null ? matcher.group(2) : matcher.group(1);
         return mapper.getNodeFactory().numberNode(Double.parseDouble(number));
+    }
+
+    private JsonNode serviceYearsFact(String question) {
+        Matcher matcher = Pattern.compile("(?i)\\b([0-9]+(?:\\.[0-9]+)?)\\s+years?\\s+of\\s+service\\b")
+                .matcher(question);
+        if (!matcher.find()) return null;
+        return mapper.getNodeFactory().numberNode(Double.parseDouble(matcher.group(1)));
+    }
+
+    private JsonNode yearFact(String question) {
+        Matcher matcher = Pattern.compile("(?i)\\b(?:(first|second|third|fourth|fifth|sixth|"
+                + "1(?:st)?|2(?:nd)?|3(?:rd)?|[4-6](?:th)?)\\s*(?:-|\\s)\\s*year|"
+                + "(?:in\\s+)?year\\s*(?:is|=)?\\s*([1-6]))\\b").matcher(question);
+        if (!matcher.find()) return null;
+        String ordinal = matcher.group(1);
+        if (ordinal == null) return mapper.getNodeFactory().numberNode(Integer.parseInt(matcher.group(2)));
+        Integer wordYear = ORDINAL_YEARS.get(ordinal.toLowerCase(Locale.ROOT));
+        if (wordYear != null) return mapper.getNodeFactory().numberNode(wordYear);
+        return mapper.getNodeFactory().numberNode(Integer.parseInt(ordinal.replaceAll("(?i)(st|nd|rd|th)$", "")));
     }
 
     private String durationFactPattern(String field) {
@@ -234,7 +257,7 @@ public class DecompositionService {
     }
 
     private String fieldPattern(String field) {
-        if (field.equals("gpa")) return "(?:gpa|grade point average)";
+        if (field.equals("gpa")) return "(?:gpa|cgpa|grade point average|grade average)";
         return Arrays.stream(field.split("_")).map(Pattern::quote).collect(java.util.stream.Collectors.joining("[ _-]+"));
     }
 
@@ -246,7 +269,11 @@ public class DecompositionService {
     }
 
     private String normalize(String value) {
-        String normalized = value.toLowerCase(Locale.ROOT).replace('_', ' ').replace("grade point average", "gpa");
+        String normalized = value.toLowerCase(Locale.ROOT).replace('_', ' ')
+                .replace("grade point average", "gpa")
+                .replace("grade average", "gpa")
+                .replace("cgpa", "gpa")
+                .replace("service years", "years of service");
         return normalized.replaceAll("[^a-z0-9]+", "_").replaceAll("^_|_$", "");
     }
 

@@ -69,9 +69,9 @@ public class ScoreDecision implements Decision<Double> {
         if (!valueIsPresent(rule, text)) return false;
 
         return switch (rule.operator()) {
-            case ">=" -> Pattern.compile("(?i)\\b(?:at least|minimum|no less than|greater than or equal to)\\b|>=")
+            case ">=" -> Pattern.compile("(?i)\\b(?:at least|minimum|no less than|greater than or equal to|or more|between)\\b|>=")
                     .matcher(text).find() || isYearRange(rule, text);
-            case "<=" -> Pattern.compile("(?i)\\b(?:at most|maximum|up to|no more than|less than or equal to)\\b|<=")
+            case "<=" -> Pattern.compile("(?i)\\b(?:at most|maximum|up to|no more than|not more than|less than or equal to|between)\\b|<=")
                     .matcher(text).find() || isYearRange(rule, text)
                     || field.endsWith(" weeks") && Pattern.compile("(?i)\\b(?:receive|entitled|allowed|may take)\\b")
                     .matcher(text).find();

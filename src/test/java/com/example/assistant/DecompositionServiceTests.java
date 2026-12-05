@@ -60,6 +60,69 @@ class DecompositionServiceTests {
     }
 
     @Test
+    void extractsFirstThroughSixthYearInOrdinalAndNumericForms() {
+        String[] words = {"first", "second", "third", "fourth", "fifth", "sixth"};
+        String[] suffixes = {"st", "nd", "rd", "th", "th", "th"};
+        DecompositionService service = new DecompositionService(new StubLlm(false, null), new ObjectMapper());
+
+        for (int year = 1; year <= 6; year++) {
+            List<String> phrases = List.of(words[year - 1] + "-year", words[year - 1] + " year",
+                    year + suffixes[year - 1] + " year", "year " + year, "in year " + year,
+                    words[year - 1] + "-year student");
+            for (String phrase : phrases) {
+                Decomposition decomposition = service.decompose(phrase + " with GPA 8.2 and no sports scholarship",
+                        QuestionClassifier.QuestionType.MULTI_CONDITION_DECISION, List.of(), scholarshipRules());
+                assertEquals(year, fact(decomposition, "year").value().asInt(), phrase);
+            }
+        }
+    }
+
+    @Test
+    void extractsSupportedGpaPhrasings() {
+        DecompositionService service = new DecompositionService(new StubLlm(false, null), new ObjectMapper());
+        List<String> phrases = List.of("GPA of 8.2", "GPA of exactly 8.0", "GPA is 8", "CGPA 8.2",
+                "8.2 GPA", "GPA: 8.2", "a GPA of about 8.0");
+        List<Double> values = List.of(8.2, 8.0, 8.0, 8.2, 8.2, 8.2, 8.0);
+
+        for (int i = 0; i < phrases.size(); i++) {
+            Decomposition decomposition = service.decompose("I'm a second-year student with " + phrases.get(i)
+                            + " and no sports scholarship",
+                    QuestionClassifier.QuestionType.MULTI_CONDITION_DECISION, List.of(), scholarshipRules());
+            assertEquals(values.get(i), fact(decomposition, "gpa").value().asDouble(), phrases.get(i));
+        }
+    }
+
+    @Test
+    void sportsScholarshipFallbackPreservesNegationAndPositiveFacts() {
+        DecompositionService service = new DecompositionService(new StubLlm(false, null), new ObjectMapper());
+        for (String phrase : List.of("no sports scholarship", "do not have a sports scholarship",
+                "without a sports scholarship")) {
+            Decomposition decomposition = service.decompose(QUESTION.replace("a sports scholarship", phrase),
+                    QuestionClassifier.QuestionType.MULTI_CONDITION_DECISION, List.of(), scholarshipRules());
+            assertFalse(fact(decomposition, "sports_scholarship").value().asBoolean(), phrase);
+        }
+        for (String phrase : List.of("already have a sports scholarship", "I have a full sports scholarship")) {
+            Decomposition decomposition = service.decompose(QUESTION.replace("a sports scholarship", phrase),
+                    QuestionClassifier.QuestionType.MULTI_CONDITION_DECISION, List.of(), scholarshipRules());
+            assertTrue(fact(decomposition, "sports_scholarship").value().asBoolean(), phrase);
+        }
+    }
+
+    @Test
+    void extractedFactsAreNotRetainedAsMissing() {
+        ObjectMapper mapper = new ObjectMapper();
+        DecompositionService service = new DecompositionService(new StubLlm(false, null), mapper);
+        Decomposition decomposition = new Decomposition("MULTI_CONDITION_DECISION",
+                List.of(new Decomposition.Fact("gpa", mapper.getNodeFactory().numberNode(8.2), "NUMBER"),
+                        new Decomposition.Fact("year", mapper.getNodeFactory().numberNode(2), "NUMBER")),
+                List.of(Decomposition.DecisionKind.BOOLEAN), List.of("gpa", "year", "sports_scholarship"), "LLM");
+
+        Decomposition resolved = service.withRuleRequirements(decomposition, scholarshipRules());
+
+        assertEquals(List.of("sports_scholarship"), resolved.missingFacts());
+    }
+
+    @Test
     void regexRuleExtractorHandlesScholarshipAndCarePlusLeaveRules() {
         ObjectMapper mapper = new ObjectMapper();
         PolicyRuleExtractor extractor = new PolicyRuleExtractor(new StubLlm(false, null), mapper);
@@ -78,6 +141,76 @@ class DecompositionServiceTests {
                 && rule.operator().equals("<=")));
     }
 
+    @Test
+    void regexRuleExtractorSupportsRequestedThresholdAndPercentagePhrasings() {
+        PolicyRuleExtractor extractor = new PolicyRuleExtractor(new StubLlm(false, null), new ObjectMapper());
+        List<RuleCase> cases = List.of(
+                new RuleCase("GPA is at least 8.0.", "gpa", ">=", 8.0),
+                new RuleCase("GPA has minimum of 8.1.", "gpa", ">=", 8.1),
+                new RuleCase("No less than 8.2 GPA is required.", "gpa", ">=", 8.2),
+                new RuleCase("8.3 or more GPA is required.", "gpa", ">=", 8.3),
+                new RuleCase("GPA at most 9.0.", "gpa", "<=", 9.0),
+                new RuleCase("Not more than 9.1 GPA.", "gpa", "<=", 9.1),
+                new RuleCase("GPA maximum of 9.2.", "gpa", "<=", 9.2),
+                new RuleCase("Attendance must be at least 75 percent.", "attendance", ">=", 75.0),
+                new RuleCase("At least 75% attendance is required.", "attendance", ">=", 75.0));
+
+        for (RuleCase testCase : cases) {
+            List<PolicyRule> rules = assertDoesNotThrow(() -> extractor.extractRules("policy",
+                    List.of(new RetrievedChunk(1L, 1L, "Policy.pdf", 1, 0, testCase.text(), 1.0))),
+                    testCase.text());
+            assertTrue(rules.stream().anyMatch(rule -> rule.field().equals(testCase.field())
+                    && rule.operator().equals(testCase.operator())
+                    && rule.value().asDouble() == testCase.value()), testCase.text());
+        }
+
+        List<PolicyRule> rangeRules = extractor.extractRules("policy",
+                List.of(new RetrievedChunk(1L, 1L, "Policy.pdf", 1, 0,
+                        "GPA must be between 6.5 and 8.5.", 1.0)));
+        assertTrue(rangeRules.stream().anyMatch(rule -> rule.field().equals("gpa")
+                && rule.operator().equals(">=") && rule.value().asDouble() == 6.5));
+        assertTrue(rangeRules.stream().anyMatch(rule -> rule.field().equals("gpa")
+                && rule.operator().equals("<=") && rule.value().asDouble() == 8.5));
+    }
+
+    @Test
+    void regexFactsSupportGradeAliasesServiceYearsPerformanceAndAttendance() {
+        DecompositionService service = new DecompositionService(new StubLlm(false, null), new ObjectMapper());
+        List<RuleQuestion> cases = List.of(
+                new RuleQuestion("CGPA of 8.2", "gpa", 8.2),
+                new RuleQuestion("grade average of 7.5", "gpa", 7.5),
+                new RuleQuestion("5 years of service", "years_of_service", 5.0),
+                new RuleQuestion("performance rating of 4", "performance_rating", 4.0),
+                new RuleQuestion("attendance of 90 percent", "attendance", 90.0));
+
+        for (RuleQuestion testCase : cases) {
+            PolicyRule rule = new PolicyRule(testCase.field(), ">=", new ObjectMapper().valueToTree(1),
+                    PolicyRule.Kind.REQUIREMENT, "Policy.pdf", 1);
+            Decomposition decomposition = service.decompose("I have " + testCase.phrase(),
+                    QuestionClassifier.QuestionType.MULTI_CONDITION_DECISION, List.of(), List.of(rule));
+            assertEquals(testCase.value(), fact(decomposition, testCase.field()).value().asDouble(),
+                    testCase.phrase());
+        }
+    }
+
+    @Test
+    void missingFactsStayMissingAndScholarshipNegationsRemainFalse() {
+        DecompositionService service = new DecompositionService(new StubLlm(false, null), new ObjectMapper());
+        PolicyRule scholarshipRule = scholarshipRules().get(2);
+        for (String phrase : List.of("I do not have a sports scholarship",
+                "I am without a sports scholarship", "I have no sports scholarship")) {
+            Decomposition decomposition = service.decompose(phrase,
+                    QuestionClassifier.QuestionType.MULTI_CONDITION_DECISION, List.of(),
+                    List.of(scholarshipRule));
+            assertFalse(fact(decomposition, "sports_scholarship").value().asBoolean(), phrase);
+        }
+        Decomposition extracted = service.decompose("I am a second-year student with GPA 8.2",
+                QuestionClassifier.QuestionType.MULTI_CONDITION_DECISION, List.of(),
+                List.of(scholarshipRule));
+        Decomposition missing = service.withRuleRequirements(extracted, List.of(scholarshipRule));
+        assertTrue(missing.missingFacts().contains("sports_scholarship"));
+    }
+
     private List<PolicyRule> scholarshipRules() {
         ObjectMapper mapper = new ObjectMapper();
         return List.of(new PolicyRule("gpa", ">=", mapper.getNodeFactory().numberNode(8.0),
@@ -87,6 +220,14 @@ class DecompositionServiceTests {
                 new PolicyRule("sports_scholarship", "==", mapper.getNodeFactory().booleanNode(true),
                         PolicyRule.Kind.EXCLUSION, "Scholarship_Rules.pdf", 1));
     }
+
+    private Decomposition.Fact fact(Decomposition decomposition, String name) {
+        return decomposition.facts().stream().filter(candidate -> candidate.name().equals(name))
+                .findFirst().orElseThrow(() -> new AssertionError("Missing extracted fact: " + name));
+    }
+
+    private record RuleCase(String text, String field, String operator, double value) {}
+    private record RuleQuestion(String phrase, String field, double value) {}
 
     private static final class StubLlm implements LlmClient {
         private final boolean available;

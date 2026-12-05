@@ -1,1 +1,19 @@
-(function(){const token=document.currentScript?.dataset.token;if(!token)return;const frame=document.createElement('iframe');frame.src='/a/'+encodeURIComponent(token);frame.width='380';frame.height='620';frame.title='AI Assistant';frame.style.border='0';document.currentScript.replaceWith(frame)})();
+(function () {
+  const script = document.currentScript;
+  const encodedIframe = script && script.dataset.iframe;
+  if (!encodedIframe) {
+    console.error('The assistant embed code is missing its generated iframe markup.');
+    return;
+  }
+  try {
+    const markup = atob(encodedIframe);
+    const parsed = new DOMParser().parseFromString(markup, 'text/html');
+    const iframe = parsed.body.firstElementChild;
+    if (parsed.body.children.length !== 1 || !iframe || iframe.tagName !== 'IFRAME') {
+      throw new Error('Generated embed markup is not a single iframe.');
+    }
+    script.replaceWith(document.importNode(iframe, true));
+  } catch (error) {
+    console.error('Could not render the generated assistant iframe.', error);
+  }
+})();

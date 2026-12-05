@@ -19,7 +19,7 @@ public class ChoiceDecision implements Decision<String> {
                                 overlap(terms, tokens(chunk.filename() + " " + chunk.text())))
                         .thenComparingDouble(RetrievedChunk::score))
                 .orElseThrow();
-        return new DecisionResult<>("choice", selected.filename(), 0.95,
+        return new DecisionResult<>("choice", selected.filename(), confidence(documentScores(in.chunks()).values()),
                 selected.filename() + " — Page " + selected.page());
     }
 
@@ -37,20 +37,13 @@ public class ChoiceDecision implements Decision<String> {
                         .map(chunk -> chunk.filename() + " — Page " + chunk.page())
                         .orElse(document))
                 .collect(java.util.stream.Collectors.joining(", "));
-        return new DecisionResult<>("choice", selected, 0.95, evidence);
+        return new DecisionResult<>("choice", selected, confidence(policyDocumentScores(rules, chunks).values()), evidence);
     }
 
     public List<String> selectPolicyDocuments(List<PolicyRule> rules, List<RetrievedChunk> chunks) {
         if (rules.isEmpty() || chunks.isEmpty()) return List.of();
 
-        Map<String, Double> documentScores = new HashMap<>();
-        for (PolicyRule rule : rules) {
-            double score = chunks.stream()
-                    .filter(chunk -> chunk.filename().equals(rule.sourceDoc()))
-                    .mapToDouble(RetrievedChunk::score)
-                    .max().orElse(-1.0);
-            if (score >= 0.0) documentScores.merge(rule.sourceDoc(), score, Math::max);
-        }
+        Map<String, Double> documentScores = policyDocumentScores(rules, chunks);
         if (documentScores.isEmpty()) return List.of();
 
         double topScore = documentScores.values().stream().mapToDouble(Double::doubleValue).max().orElse(0.0);
@@ -59,6 +52,36 @@ public class ChoiceDecision implements Decision<String> {
                 .sorted(Map.Entry.<String, Double>comparingByValue().reversed().thenComparing(Map.Entry::getKey))
                 .map(Map.Entry::getKey)
                 .toList();
+    }
+
+    private Map<String, Double> policyDocumentScores(List<PolicyRule> rules, List<RetrievedChunk> chunks) {
+        Map<String, Double> documentScores = new HashMap<>();
+        for (PolicyRule rule : rules) {
+            double score = chunks.stream()
+                    .filter(chunk -> chunk.filename().equals(rule.sourceDoc()))
+                    .mapToDouble(RetrievedChunk::score)
+                    .max().orElse(-1.0);
+            if (score >= 0.0) documentScores.merge(rule.sourceDoc(), score, Math::max);
+        }
+        return documentScores;
+    }
+
+    private Map<String, Double> documentScores(List<RetrievedChunk> chunks) {
+        Map<String, Double> scores = new HashMap<>();
+        for (RetrievedChunk chunk : chunks) scores.merge(chunk.filename(), chunk.score(), Math::max);
+        return scores;
+    }
+
+    /**
+     * Choice confidence is the normalized margin between the highest and second-highest
+     * candidate document scores; one candidate has confidence 1.0 and a tie has 0.0.
+     */
+    private double confidence(java.util.Collection<Double> candidates) {
+        List<Double> sorted = candidates.stream().sorted(Comparator.reverseOrder()).toList();
+        if (sorted.size() <= 1) return 1.0;
+        double top = sorted.get(0);
+        if (top <= 0.0) return 0.0;
+        return Math.max(0.0, Math.min(1.0, (top - sorted.get(1)) / top));
     }
 
     private int overlap(Set<String> left, Set<String> right) {

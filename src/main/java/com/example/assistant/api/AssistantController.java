@@ -4,10 +4,12 @@ import com.example.assistant.api.ApiDtos.AssistantResponse;
 import com.example.assistant.domain.Assistant;
 import com.example.assistant.repository.AssistantRepository;
 import com.example.assistant.security.CurrentTenant;
+import com.example.assistant.service.embed.EmbedCodeGenerator;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -16,8 +18,12 @@ import java.util.Base64;
 @RequestMapping("/api/assistant")
 public class AssistantController {
     private final AssistantRepository assistants;
+    private final EmbedCodeGenerator embedCodeGenerator;
 
-    public AssistantController(AssistantRepository assistants) { this.assistants = assistants; }
+    public AssistantController(AssistantRepository assistants, EmbedCodeGenerator embedCodeGenerator) {
+        this.assistants = assistants;
+        this.embedCodeGenerator = embedCodeGenerator;
+    }
 
     @GetMapping
     public AssistantResponse getAssistant(Authentication authentication) {
@@ -36,9 +42,8 @@ public class AssistantController {
     @GetMapping("/embed-code")
     public java.util.Map<String, String> embedCode(Authentication authentication) {
         String token = find(authentication).getPublicToken();
-        return java.util.Map.of(
-                "iframe", "<iframe src=\"/a/" + token + "\" width=\"380\" height=\"620\"></iframe>",
-                "script", "<script src=\"/embed.js\" data-token=\"" + token + "\"></script>");
+        String origin = ServletUriComponentsBuilder.fromCurrentContextPath().build().toUriString();
+        return embedCodeGenerator.generate(origin, token);
     }
 
     private Assistant find(Authentication authentication) {

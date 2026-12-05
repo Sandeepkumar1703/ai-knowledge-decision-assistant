@@ -15,6 +15,8 @@ import org.springframework.stereotype.Service;
 
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class AskPipeline {
@@ -90,7 +92,10 @@ public class AskPipeline {
         answer = citationVerifier(answer, chunks);
         usage.save(new UsageEvent(orgId, "answered", question));
         boolean extractive = answer.startsWith("EXTRACTIVE MODE:");
-        return new AskResponse(answer, references(chunks), questionType.name().toLowerCase(Locale.ROOT),
+        RetrievedChunk extractiveChunk = extractive ? mostRelevant(chunks, 1).get(0) : null;
+        if (extractive) answer = extractiveAnswer(question, extractiveChunk);
+        List<RetrievedChunk> referenceCandidates = extractive ? List.of(extractiveChunk) : chunks;
+        return new AskResponse(answer, references(referenceCandidates, answer), questionType.name().toLowerCase(Locale.ROOT),
                 List.of(), null, true, extractive ? "extractive" : "llm",
                 extractive ? "The answer is an extractive fallback because the LLM is unavailable." : null,
                 null, List.of(), extractive);
@@ -199,14 +204,18 @@ public class AskPipeline {
                 context(policyChunks) + "\n" + structured, question);
         boolean extractive = answer.startsWith("EXTRACTIVE MODE:");
         boolean contradicted = !extractive && contradictsVerdict(answer, verdict);
-        if (extractive || contradicted) answer = decisionFallbackAnswer(verdict, applicableRules, decisions);
+        boolean missingFactsNeedAnswer = verdict.equals("NEEDS_REVIEW") && !decomposition.missingFacts().isEmpty();
+        if (extractive || contradicted || missingFactsNeedAnswer) {
+            answer = decisionFallbackAnswer(verdict, applicableRules, decisions, decomposition.missingFacts());
+        }
         answer = citationVerifier(answer, chunks);
         boolean answered = !verdict.equals("NEEDS_REVIEW");
         usage.save(new UsageEvent(orgId, answered ? "answered" : "needs_human_review", question));
-        return new AskResponse(answer, references(chunks), type.name().toLowerCase(Locale.ROOT), decisions,
-                verdict, answered, extractive ? "extractive" : contradicted ? "system1" : "llm",
+        return new AskResponse(answer, references(chunks, answer, selectedDocuments), type.name().toLowerCase(Locale.ROOT), decisions,
+                verdict, answered, extractive ? "extractive" : contradicted || missingFactsNeedAnswer ? "system1" : "llm",
                 extractive ? "The answer is an extractive fallback because the LLM is unavailable."
                         : contradicted ? "The generated answer contradicted the deterministic verdict; showing the verified decision result."
+                        : missingFactsNeedAnswer ? "The answer names facts needed to complete the policy checks."
                         : null,
                 decomposition, applicableRules, extractive);
     }
@@ -220,7 +229,14 @@ public class AskPipeline {
     }
 
     private String decisionFallbackAnswer(String verdict, List<PolicyRule> rules,
-                                          List<AskResponse.DecisionView> decisions) {
+                                          List<AskResponse.DecisionView> decisions, List<String> missingFacts) {
+        if ("NEEDS_REVIEW".equals(verdict) && !missingFacts.isEmpty()) {
+            List<String> names = missingFacts.stream().map(this::missingFactName).distinct().toList();
+            String missing = names.size() == 1 ? names.get(0)
+                    : String.join(", ", names.subList(0, names.size() - 1)) + " and " + names.get(names.size() - 1);
+            return "I could not find your " + missing + ". Please include "
+                    + (names.size() == 1 ? "it." : "them.");
+        }
         String explanation = "Some required facts or policy checks could not be completed safely.";
         if ("ELIGIBLE".equals(verdict)) {
             explanation = "The provided facts satisfy the applicable extracted policy rules.";
@@ -268,7 +284,7 @@ public class AskPipeline {
                                         List<RetrievedChunk> chunks, Decomposition decomposition,
                                         List<PolicyRule> rules) {
         usage.save(new UsageEvent(orgId, "needs_human_review", question));
-        return new AskResponse(HUMAN_REVIEW_MESSAGE, references(chunks), type.name().toLowerCase(Locale.ROOT),
+        return new AskResponse(HUMAN_REVIEW_MESSAGE, references(chunks, HUMAN_REVIEW_MESSAGE), type.name().toLowerCase(Locale.ROOT),
                 List.of(new AskResponse.DecisionView("decision_failure", null, 0.0,
                         "A policy decision failed or exceeded its time limit.", null, null,
                         "Policy evaluation failed or timed out; human review is required.")),
@@ -315,10 +331,85 @@ public class AskPipeline {
         return context.toString();
     }
 
-    private List<AskResponse.Reference> references(List<RetrievedChunk> chunks) {
-        return chunks.stream().map(chunk -> new AskResponse.Reference(chunk.filename(), chunk.page(),
-                        chunk.text().length() > 280 ? chunk.text().substring(0, 280) : chunk.text()))
-                .distinct().limit(5).toList();
+    private List<RetrievedChunk> mostRelevant(List<RetrievedChunk> chunks, int limit) {
+        return chunks.stream().sorted(Comparator.comparingDouble(RetrievedChunk::score).reversed())
+                .limit(limit).toList();
+    }
+
+    private String extractiveAnswer(String question, RetrievedChunk topChunk) {
+        String[] sentences = topChunk.text().split("(?<=[.!?])\\s+");
+        Set<String> questionTerms = meaningfulTerms(question);
+        List<RankedSentence> ranked = new ArrayList<>();
+        for (int i = 0; i < sentences.length; i++) {
+            String sentence = sentences[i].trim();
+            if (!sentence.isBlank()) {
+                ranked.add(new RankedSentence(i, sentence, overlap(questionTerms, meaningfulTerms(sentence))));
+            }
+        }
+        List<RankedSentence> selected = ranked.stream()
+                .sorted(Comparator.comparingInt(RankedSentence::overlap).reversed()
+                        .thenComparingInt(RankedSentence::position))
+                .limit(2)
+                .sorted(Comparator.comparingInt(RankedSentence::position))
+                .toList();
+        return selected.stream()
+                .map(sentence -> sentence.text() + " [" + topChunk.filename() + " - Page " + topChunk.page() + "]")
+                .collect(java.util.stream.Collectors.joining(" "));
+    }
+
+    private Set<String> meaningfulTerms(String text) {
+        Set<String> terms = new HashSet<>();
+        Matcher matcher = Pattern.compile("[\\p{L}\\p{N}]{3,}").matcher(text.toLowerCase(Locale.ROOT));
+        while (matcher.find()) terms.add(matcher.group());
+        return terms;
+    }
+
+    private int overlap(Set<String> left, Set<String> right) {
+        int count = 0;
+        for (String term : left) if (right.contains(term)) count++;
+        return count;
+    }
+
+    private record RankedSentence(int position, String text, int overlap) {}
+
+    private List<AskResponse.Reference> references(List<RetrievedChunk> chunks, String answer) {
+        return references(chunks, answer, List.of());
+    }
+
+    private List<AskResponse.Reference> references(List<RetrievedChunk> chunks, String answer,
+                                                  List<String> selectedDocuments) {
+        Pattern citation = Pattern.compile("\\[([^\\]]+?)\\s*[-\\u2013\\u2014]\\s*Page\\s+(\\d+)\\]");
+        Matcher matcher = citation.matcher(answer);
+        LinkedHashMap<String, RetrievedChunk> cited = new LinkedHashMap<>();
+        while (matcher.find()) {
+            String filename = matcher.group(1).trim();
+            int page = Integer.parseInt(matcher.group(2));
+            chunks.stream().filter(chunk -> chunk.filename().equals(filename) && chunk.page() == page)
+                    .findFirst().ifPresent(chunk -> cited.putIfAbsent(filename + ":" + page, chunk));
+        }
+        if (!cited.isEmpty()) return cited.values().stream().map(this::reference).toList();
+
+        List<RetrievedChunk> selected = selectedDocuments.stream()
+                .map(document -> chunks.stream().filter(chunk -> chunk.filename().equals(document))
+                        .max(Comparator.comparingDouble(RetrievedChunk::score)).orElse(null))
+                .filter(Objects::nonNull).toList();
+        if (!selected.isEmpty()) return selected.stream().map(this::reference).toList();
+
+        return mostRelevant(chunks, 1).stream().map(this::reference).toList();
+    }
+
+    private AskResponse.Reference reference(RetrievedChunk chunk) {
+        return new AskResponse.Reference(chunk.filename(), chunk.page(),
+                chunk.text().length() > 280 ? chunk.text().substring(0, 280) : chunk.text());
+    }
+
+    private String missingFactName(String field) {
+        return switch (normalize(field)) {
+            case "gpa" -> "GPA";
+            case "year" -> "year of study";
+            case "sports_scholarship" -> "sports scholarship status";
+            default -> field.replace('_', ' ').trim();
+        };
     }
 
     private String citationVerifier(String answer, List<RetrievedChunk> chunks) {

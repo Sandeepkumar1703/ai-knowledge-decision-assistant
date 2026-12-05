@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class DecisionPipelineTests {
@@ -75,12 +76,117 @@ class DecisionPipelineTests {
 
         assertEquals("NEEDS_REVIEW", response.verdict());
         assertTrue(response.decomposition().missingFacts().contains("sports_scholarship"));
+        assertFalse(response.decomposition().missingFacts().contains("year"));
+        assertFalse(response.decomposition().missingFacts().contains("gpa"));
+        assertTrue(response.answer().contains("sports scholarship status"));
+        assertFalse(response.answer().contains("year of study"));
+        assertFalse(response.answer().contains("GPA"));
+    }
+
+    @Test
+    void unsupportedPolicyRuleNeverProducesEligibleVerdict() {
+        for (String policy : List.of(
+                "Applicants must be enrolled as full-time students.",
+                "Applicants must have a GPA of at least 8.0 and be enrolled as full-time students.")) {
+            AskResponse response = run("I'm a second-year student with GPA 8.2, am I eligible?",
+                    chunk("Scholarship_Rules.pdf", policy), new StubLlm(false, null),
+                    new BooleanDecision(), 1000);
+
+            assertEquals("NEEDS_REVIEW", response.verdict(), policy);
+            assertFalse(response.answered(), policy);
+        }
+    }
+
+    @Test
+    void llmAnswerStillNamesFactsMissingForReview() {
+        AskResponse response = run("I'm a second-year student with GPA 8.2, am I eligible for the merit scholarship?",
+                chunk("Scholarship_Rules.pdf", SCHOLARSHIP_TEXT), new StubLlm(true, "unused"),
+                new BooleanDecision(), 1000);
+
+        assertEquals("NEEDS_REVIEW", response.verdict());
+        assertTrue(response.answer().contains("sports scholarship status"));
+    }
+
+    @Test
+    void requestedScholarshipQuestionsProduceExpectedVerdicts() {
+        List<VerdictCase> cases = List.of(
+                new VerdictCase("I'm a second-year student with GPA 8.2 and no sports scholarship; am I eligible for the merit scholarship?",
+                        "ELIGIBLE"),
+                new VerdictCase("I'm a second-year student with GPA 8.2 and a full sports scholarship; am I eligible for the merit scholarship?",
+                        "NOT_ELIGIBLE"),
+                new VerdictCase("I'm a third-year student with GPA 7.2 and no sports scholarship; am I eligible for the merit scholarship?",
+                        "NOT_ELIGIBLE"),
+                new VerdictCase("I'm a fifth-year student with GPA 9.0 and no sports scholarship; am I eligible for the merit scholarship?",
+                        "NOT_ELIGIBLE"),
+                new VerdictCase("I'm a fourth-year student with GPA of exactly 8.0 and no sports scholarship; am I eligible for the merit scholarship?",
+                        "ELIGIBLE"),
+                new VerdictCase("I'm a second-year student with GPA 8.2 only; am I eligible for the merit scholarship?",
+                        "NEEDS_REVIEW"));
+
+        for (VerdictCase testCase : cases) {
+            AskResponse response = run(testCase.question(), chunk("Scholarship_Rules.pdf", SCHOLARSHIP_TEXT),
+                    new StubLlm(false, null), new BooleanDecision(), 1000);
+            assertEquals(testCase.verdict(), response.verdict(), testCase.question());
+            if (testCase.verdict().equals("NEEDS_REVIEW")) {
+                assertTrue(response.answer().contains("sports scholarship status"));
+            }
+        }
+    }
+
+    @Test
+    void extractiveAnswerOmitsPrefixAndLimitsPassagesAndReferences() {
+        List<RetrievedChunk> chunks = List.of(
+                chunkAt("Scholarship_Rules.pdf", 1,
+                        "The merit scholarship is for eligible students. Applicants need a GPA of 8.0. "
+                                + "The unrelated campus cafeteria closes at six.", 1.0),
+                chunkAt("Scholarship_Rules.pdf", 2, "Second page says GPA must be 8.0.", 0.9),
+                chunkAt("Scholarship_Rules.pdf", 3, "Less relevant page has unrelated details.", 0.8));
+
+        AskResponse response = run("What GPA is required for the merit scholarship?", chunks,
+                new StubLlm(false, null));
+
+        assertFalse(response.answer().startsWith("EXTRACTIVE MODE:"));
+        assertTrue(response.answer().contains("GPA of 8.0."));
+        assertTrue(response.answer().contains("[Scholarship_Rules.pdf - Page 1]"));
+        assertFalse(response.answer().contains("cafeteria"));
+        assertFalse(response.answer().contains("Second page"));
+        assertFalse(response.answer().contains("Less relevant"));
+        assertEquals(2, response.answer().split("\\[Scholarship_Rules").length - 1);
+        assertEquals(List.of(1), response.references().stream().map(AskResponse.Reference::page).toList());
+    }
+
+    @Test
+    void referencesIncludeOnlyChunksCitedByTheAnswer() {
+        List<RetrievedChunk> chunks = List.of(
+                chunkAt("Scholarship_Rules.pdf", 1, "First page.", 1.0),
+                chunkAt("Scholarship_Rules.pdf", 2, "Second page.", 0.9),
+                chunkAt("Scholarship_Rules.pdf", 3, "Third page.", 0.8));
+
+        AskResponse response = run("What does the scholarship policy say?", chunks,
+                new StubLlm(true, "unused"));
+
+        assertEquals(1, response.references().size());
+        assertEquals(1, response.references().get(0).page());
+    }
+
+    @Test
+    void uncitedDecisionReferencesHighestScoringChunkFromSelectedDocument() {
+        List<RetrievedChunk> chunks = List.of(
+                chunkAt("Scholarship_Rules.pdf", 1, SCHOLARSHIP_TEXT, 0.7),
+                chunkAt("Scholarship_Rules.pdf", 2, SCHOLARSHIP_TEXT, 0.9));
+
+        AskResponse response = run("I'm a second-year student with GPA 8.2, am I eligible for the merit scholarship?",
+                chunks, new StubLlm(false, null));
+
+        assertEquals("NEEDS_REVIEW", response.verdict());
+        assertEquals(1, response.references().size());
+        assertEquals(2, response.references().get(0).page());
     }
 
     @Test
     void carePlusLeavePolicyUsesItsExtractedThreshold() {
         RetrievedChunk leave = chunk("Leave_Policy.pdf",
-                "Employees receive 12 weeks of medical leave. Requests require a healthcare provider form.");
+                "Employees receive 12 weeks of medical leave.");
 
         AskResponse withinLimit = run("I am requesting 10 weeks of medical leave, am I eligible?",
                 leave, new StubLlm(false, null), new BooleanDecision(), 1000);
@@ -152,13 +258,22 @@ class DecisionPipelineTests {
 
     private AskResponse run(String question, RetrievedChunk chunk, LlmClient llm,
                             BooleanDecision booleanDecision, long timeoutMs) {
-        return run(question, chunk, llm, booleanDecision, timeoutMs, mock(UsageEventRepository.class));
+        return run(question, List.of(chunk), llm, booleanDecision, timeoutMs, mock(UsageEventRepository.class));
     }
 
     private AskResponse run(String question, RetrievedChunk chunk, LlmClient llm,
                             BooleanDecision booleanDecision, long timeoutMs, UsageEventRepository usage) {
+        return run(question, List.of(chunk), llm, booleanDecision, timeoutMs, usage);
+    }
+
+    private AskResponse run(String question, List<RetrievedChunk> chunks, LlmClient llm) {
+        return run(question, chunks, llm, new BooleanDecision(), 1000, mock(UsageEventRepository.class));
+    }
+
+    private AskResponse run(String question, List<RetrievedChunk> chunks, LlmClient llm,
+                            BooleanDecision booleanDecision, long timeoutMs, UsageEventRepository usage) {
         RetrievalService retrieval = mock(RetrievalService.class);
-        when(retrieval.retrieve(any(), eq(question), eq(5))).thenReturn(List.of(chunk));
+        when(retrieval.retrieve(any(), eq(question), eq(5))).thenReturn(chunks);
         ObjectMapper mapper = new ObjectMapper();
         return new AskPipeline(retrieval, new QuestionClassifier(), booleanDecision, new ScoreDecision(),
                 new ChoiceDecision(), new DecompositionService(llm, mapper),
@@ -169,6 +284,12 @@ class DecisionPipelineTests {
     private RetrievedChunk chunk(String filename, String text) {
         return new RetrievedChunk(77L, 15L, filename, 1, 0, text, 1.0);
     }
+
+    private RetrievedChunk chunkAt(String filename, int page, String text, double score) {
+        return new RetrievedChunk(77L, 15L, filename, page, 0, text, score);
+    }
+
+    private record VerdictCase(String question, String verdict) {}
 
     private static final class StubLlm implements LlmClient {
         private final boolean available;

@@ -51,6 +51,10 @@ public class RetrievalService {
 
     public void deleteDocument(Long orgId, Long documentId) {
         chunks.deleteByOrgIdAndDocumentId(orgId, documentId);
+        removeDocumentFromMemory(orgId, documentId);
+    }
+
+    public void removeDocumentFromMemory(Long orgId, Long documentId) {
         List<IndexEntry> entries = vectorIndexes.get(orgId);
         if (entries != null) entries.removeIf(entry -> entry.chunk().docId().equals(documentId));
     }
@@ -58,7 +62,10 @@ public class RetrievalService {
     public List<RetrievedChunk> retrieve(Long orgId, String question, int topK) {
         if (orgId == null) throw new IllegalArgumentException("orgId is required for retrieval");
         float[] query = embeddings.embed(question);
-        Map<String, RetrievedChunk> bm25 = new LinkedHashMap<>();
+        Set<String> queryTerms = meaningfulTokens(question);
+        if (queryTerms.isEmpty()) return List.of();
+        Map<String, RetrievedChunk> rankedChunks = new LinkedHashMap<>();
+        Map<String, Double> confidenceByChunk = new HashMap<>();
         List<IndexEntry> entries = vectorIndexes.getOrDefault(orgId, List.of());
         List<ScoredEntry> candidates = new ArrayList<>();
 
@@ -74,18 +81,22 @@ public class RetrievalService {
             double rrf = 1.0 / (60.0 + rank(candidates, candidate, true))
                     + 1.0 / (60.0 + rank(candidates, candidate, false));
             RetrievedChunk chunk = candidate.entry().chunk();
-            bm25.merge(chunk.docId() + ":" + chunk.page() + ":" + chunk.chunkIndex(),
+            String key = chunkKey(chunk);
+            rankedChunks.merge(key,
                     chunk.withScore(rrf), (left, right) -> right);
+            confidenceByChunk.merge(key, candidate.lexicalScore() / queryTerms.size(), Math::max);
         }
 
-        List<RetrievedChunk> ranked = bm25.values().stream()
+        List<RetrievedChunk> ranked = rankedChunks.values().stream()
                 .sorted(Comparator.comparingDouble(RetrievedChunk::score).reversed())
                 .limit(topK).toList();
         if (ranked.isEmpty()) return List.of();
+        return ranked.stream().map(chunk -> chunk.withScore(
+                confidenceByChunk.getOrDefault(chunkKey(chunk), 0.0))).toList();
+    }
 
-        double max = ranked.get(0).score();
-        if (max <= 0.0) return List.of();
-        return ranked.stream().map(chunk -> chunk.withScore(chunk.score() / max)).toList();
+    private String chunkKey(RetrievedChunk chunk) {
+        return chunk.docId() + ":" + chunk.page() + ":" + chunk.chunkIndex();
     }
 
     private double bm25Score(String question, String text) {

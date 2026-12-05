@@ -2,14 +2,21 @@ package com.example.assistant.service.ingest;
 
 import com.example.assistant.domain.Document;
 import com.example.assistant.repository.DocumentRepository;
+import com.example.assistant.repository.KnowledgeChunkRepository;
 import com.example.assistant.service.retrieval.RetrievalService;
 import com.example.assistant.service.retrieval.RetrievedChunk;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -21,16 +28,23 @@ import java.util.List;
 
 @Service
 public class DocumentIngestService {
+    private static final Logger logger = LoggerFactory.getLogger(DocumentIngestService.class);
     public static final int MAX_DOCUMENTS = 10;
     public static final int MAX_PAGES = 20;
     public static final long MAX_SIZE = 10L * 1024 * 1024;
 
     private final DocumentRepository documents;
+    private final KnowledgeChunkRepository chunks;
     private final RetrievalService retrieval;
+    private final Path uploadDirectory;
 
-    public DocumentIngestService(DocumentRepository documents, RetrievalService retrieval) {
+    public DocumentIngestService(DocumentRepository documents, KnowledgeChunkRepository chunks,
+                                 RetrievalService retrieval,
+                                 @Value("${app.upload-directory:uploads}") String uploadDirectory) {
         this.documents = documents;
+        this.chunks = chunks;
         this.retrieval = retrieval;
+        this.uploadDirectory = Path.of(uploadDirectory);
     }
 
     public Document ingest(Long orgId, MultipartFile file) {
@@ -44,7 +58,7 @@ public class DocumentIngestService {
 
         Document document = documents.save(new Document(orgId,
                 Path.of(file.getOriginalFilename()).getFileName().toString(), file.getSize()));
-        Path directory = Path.of("uploads", String.valueOf(orgId));
+        Path directory = uploadDirectory.resolve(String.valueOf(orgId));
         Path path = directory.resolve(document.getId() + ".pdf");
 
         try {
@@ -105,13 +119,24 @@ public class DocumentIngestService {
         try { Files.deleteIfExists(path); } catch (IOException ignored) {}
     }
 
+    @Transactional
     public void delete(Long orgId, Long documentId) {
         Document document = documents.findByIdAndOrgId(documentId, orgId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found"));
-        retrieval.deleteDocument(orgId, documentId);
-        try { Files.deleteIfExists(Path.of("uploads", String.valueOf(orgId), documentId + ".pdf")); } catch (IOException ex) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Could not delete PDF file");
-        }
+        chunks.deleteByOrgIdAndDocumentId(orgId, documentId);
+        chunks.flush();
         documents.delete(document);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                retrieval.removeDocumentFromMemory(orgId, documentId);
+                Path path = uploadDirectory.resolve(String.valueOf(orgId)).resolve(documentId + ".pdf");
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException | SecurityException ex) {
+                    logger.warn("Could not delete stored PDF {}", path, ex);
+                }
+            }
+        });
     }
 }
