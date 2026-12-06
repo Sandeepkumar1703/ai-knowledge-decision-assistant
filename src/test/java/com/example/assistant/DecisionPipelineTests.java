@@ -156,6 +156,40 @@ class DecisionPipelineTests {
     }
 
     @Test
+    void extractiveProcedureAnswerIncludesEveryStepFromTheMatchingSequence() {
+        RetrievedChunk procedure = chunkAt("Northfield.pdf", 2,
+                "Unrelated overview. 1. Sign in to the Northfield portal. "
+                        + "2. Open Financial Aid. 3. Complete the application form. "
+                        + "4. Upload the latest official transcript. 6. Review notifications.",
+                1.0);
+
+        AskResponse response = run("How do I apply for the Merit Scholarship?", List.of(procedure),
+                new StubLlm(false, null));
+
+        assertTrue(response.answer().contains("1. Sign in to the Northfield portal."));
+        assertTrue(response.answer().contains("2. Open Financial Aid."));
+        assertTrue(response.answer().contains("3. Complete the application form."));
+        assertTrue(response.answer().contains("4. Upload the latest official transcript."));
+        assertFalse(response.answer().contains("Unrelated overview."));
+        assertFalse(response.answer().contains("Review notifications."));
+        assertEquals(1, response.references().size());
+    }
+
+    @Test
+    void firstYearEligibilityAnswerPrefersTheExplicitYearThreshold() {
+        RetrievedChunk scholarship = chunkAt("Northfield.pdf", 3,
+                "The standard requirement is second year or above. "
+                        + "A first-year student asked about the Merit Scholarship policy. "
+                        + "Applicants need a minimum GPA of 3.5.",
+                1.0);
+
+        AskResponse response = run("Can a first-year student apply for the Merit Scholarship?",
+                List.of(scholarship), new StubLlm(false, null));
+
+        assertTrue(response.answer().contains("second year or above"));
+    }
+
+    @Test
     void referencesIncludeOnlyChunksCitedByTheAnswer() {
         List<RetrievedChunk> chunks = List.of(
                 chunkAt("Scholarship_Rules.pdf", 1, "First page.", 1.0),

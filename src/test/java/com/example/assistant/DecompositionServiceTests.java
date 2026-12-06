@@ -174,6 +174,47 @@ class DecompositionServiceTests {
     }
 
     @Test
+    void regexRuleExtractorIgnoresRenewalAndUnverifiableStandingCriteria() {
+        PolicyRuleExtractor extractor = new PolicyRuleExtractor(new StubLlm(false, null), new ObjectMapper());
+        List<PolicyRule> rules = extractor.extractRules("initial eligibility",
+                List.of(new RetrievedChunk(1L, 1L, "Northfield.pdf", 1, 0,
+                        "Initial eligibility requires a GPA of at least 3.5, second year or above, "
+                                + "and good academic standing. Renewal requires a GPA of at least 3.8. "
+                                + "Disciplinary status requires no active major disciplinary suspension. "
+                                + "Applicants must meet every mandatory criterion. "
+                                + "If a required record is missing, the application is referred for manual review.",
+                        1.0)));
+
+        assertTrue(rules.stream().anyMatch(rule -> rule.field().equals("gpa")
+                && rule.operator().equals(">=") && rule.value().asDouble() == 3.5));
+        assertFalse(rules.stream().anyMatch(rule -> rule.field().equals("gpa")
+                && rule.value().asDouble() == 3.8));
+        assertTrue(rules.stream().anyMatch(rule -> rule.field().equals("year")
+                && rule.operator().equals(">=") && rule.value().asInt() == 2));
+        assertTrue(rules.stream().anyMatch(rule -> rule.field().equals("active_major_disciplinary_suspension")
+                && rule.kind() == PolicyRule.Kind.EXCLUSION));
+        assertFalse(rules.stream().anyMatch(rule -> rule.field().contains("academic_standing")));
+    }
+
+    @Test
+    void llmRuleExtractionExcludesRenewalTextAndUnverifiableStandingRules() {
+        StubLlm llm = new StubLlm(true, """
+                {"rules":[{"field":"good_academic_standing","operator":"==","value":true,
+                "kind":"REQUIREMENT","sourceDoc":"Northfield.pdf","page":1}]}
+                """);
+        PolicyRuleExtractor extractor = new PolicyRuleExtractor(llm, new ObjectMapper());
+
+        List<PolicyRule> rules = extractor.extractRules("initial eligibility",
+                List.of(new RetrievedChunk(1L, 1L, "Northfield.pdf", 1, 0,
+                        "Initial eligibility requires a GPA of at least 3.5. "
+                                + "Renewal requires a GPA of at least 3.8. Good academic standing is checked.",
+                        1.0)));
+
+        assertFalse(llm.lastContext.contains("Renewal requires"));
+        assertTrue(rules.isEmpty());
+    }
+
+    @Test
     void regexFactsSupportGradeAliasesServiceYearsPerformanceAndAttendance() {
         DecompositionService service = new DecompositionService(new StubLlm(false, null), new ObjectMapper());
         List<RuleQuestion> cases = List.of(
@@ -233,6 +274,7 @@ class DecompositionServiceTests {
         private final boolean available;
         private final String response;
         private int calls;
+        private String lastContext;
 
         StubLlm(boolean available, String response) {
             this.available = available;
@@ -241,6 +283,7 @@ class DecompositionServiceTests {
 
         @Override public String generate(String systemPrompt, String context, String question) {
             calls++;
+            lastContext = context;
             return response;
         }
 

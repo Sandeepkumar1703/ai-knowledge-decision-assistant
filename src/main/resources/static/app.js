@@ -201,7 +201,8 @@ async function renderAssistant() {
   if (!embed.ok) return viewError(embed.data.detail || 'Unable to load embed code.');
   const publicUrl = location.origin + '/a/' + encodeURIComponent(response.data.publicToken);
   const iframeCode = embed.data.iframe;
-  view.innerHTML = `<div class="view-heading"><div><p class="eyebrow">ASSISTANT</p><h1>Public assistant</h1></div></div><div class="panel"><label for="assistantUrl">Assistant URL</label><div class="copy-row"><input id="assistantUrl" readonly value="${publicUrl}"><button id="copyUrl" class="secondary" type="button">Copy URL</button></div><button id="regenerate" class="danger-button" type="button">Regenerate token</button><p class="warning">Regenerating invalidates the old assistant URL and embed code immediately.</p></div><div class="panel"><label for="embedCode">Full width iframe embed code</label><p class="muted">Fills the available width for an inline assistant panel.</p><textarea id="embedCode" class="code-box" readonly rows="5" wrap="soft">${escapeHtml(iframeCode)}</textarea><button id="copyEmbed" class="secondary" type="button">Copy embed code</button></div>`;
+  const fullWidthIframeCode = embed.data.fullWidthIframe;
+  view.innerHTML = `<div class="view-heading"><div><p class="eyebrow">ASSISTANT</p><h1>Public assistant</h1></div></div><div class="panel"><label for="assistantUrl">Assistant URL</label><div class="copy-row"><input id="assistantUrl" readonly value="${publicUrl}"><button id="copyUrl" class="secondary" type="button">Copy URL</button></div><button id="regenerate" class="danger-button" type="button">Regenerate token</button><p class="warning">Regenerating invalidates the old assistant URL and embed code immediately.</p></div><div class="panel"><label for="embedCode">Chat widget iframe embed code</label><p class="muted">A compact widget that stays at or below 480px wide.</p><textarea id="embedCode" class="code-box" readonly rows="5" wrap="soft">${escapeHtml(iframeCode)}</textarea><button id="copyEmbed" class="secondary" type="button">Copy embed code</button></div><div class="panel"><label for="fullWidthEmbedCode">Full width iframe embed code</label><p class="muted">Fills the available width for an inline assistant panel.</p><textarea id="fullWidthEmbedCode" class="code-box" readonly rows="5" wrap="soft">${escapeHtml(fullWidthIframeCode)}</textarea><button id="copyFullWidthEmbed" class="secondary" type="button">Copy full width code</button></div>`;
   document.querySelector('#copyUrl').addEventListener('click', async () => {
     const copied = await copyText(publicUrl);
     document.querySelector('#copyUrl').textContent = copied ? 'Copied' : 'Copy failed';
@@ -209,6 +210,10 @@ async function renderAssistant() {
   document.querySelector('#copyEmbed').addEventListener('click', async () => {
     const copied = await copyText(iframeCode);
     document.querySelector('#copyEmbed').textContent = copied ? 'Copied' : 'Copy failed';
+  });
+  document.querySelector('#copyFullWidthEmbed').addEventListener('click', async () => {
+    const copied = await copyText(fullWidthIframeCode);
+    document.querySelector('#copyFullWidthEmbed').textContent = copied ? 'Copied' : 'Copy failed';
   });
   document.querySelector('#regenerate').addEventListener('click', async () => {
     if (!confirm('Regenerate the assistant token? The old URL and embed code will stop working immediately.')) return;

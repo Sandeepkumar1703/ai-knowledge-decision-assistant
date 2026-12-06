@@ -23,6 +23,16 @@ public class AskPipeline {
     private static final int DECISION_POOL_SIZE = 4;
     private static final String HUMAN_REVIEW_MESSAGE =
             "I couldn't complete the policy checks safely. Please contact a human reviewer.";
+    private static final Pattern PROCEDURE_QUESTION = Pattern.compile(
+            "(?i)\\b(?:how\\s+(?:do|can|to|should|would)|steps?\\s+(?:to|for)|"
+                    + "process\\s+(?:to|for)|procedure\\s+(?:to|for))\\b");
+    private static final Pattern YEAR_QUESTION = Pattern.compile(
+            "(?i)\\b(?:first|second|third|fourth|fifth|sixth|[0-9]+(?:st|nd|rd|th)?)\\s*-?\\s*year\\b");
+    private static final Pattern YEAR_THRESHOLD_SENTENCE = Pattern.compile(
+            "(?i)\\b(?:first|second|third|fourth|fifth|sixth|[1-6](?:st|nd|rd|th)?)\\s*-?\\s*year"
+                    + "\\s+(?:or\\s+)?above\\b|\\byear(?:\\s+of\\s+study)?\\s+[0-9]+\\s*(?:to|-|through)\\s*[0-9]+\\b"
+                    + "|\\b(?:year|years)\\b.{0,30}\\b(?:above|or more|at least|minimum|to|through)\\b");
+    private static final Pattern NUMBERED_STEP = Pattern.compile("^\\s*(\\d+)[.)]\\s+\\S.*");
 
     private final RetrievalService retrieval;
     private final QuestionClassifier classifier;
@@ -72,6 +82,7 @@ public class AskPipeline {
 
         if (questionType == QuestionClassifier.QuestionType.MULTI_CONDITION_DECISION
                 || questionType == QuestionClassifier.QuestionType.COMPARISON) {
+            chunks = retrieval.includeMatchedDocumentChunks(orgId, chunks);
             return decisionPath(orgId, question, questionType, chunks);
         }
 
@@ -337,24 +348,78 @@ public class AskPipeline {
     }
 
     private String extractiveAnswer(String question, RetrievedChunk topChunk) {
-        String[] sentences = topChunk.text().split("(?<=[.!?])\\s+");
+        List<String> sentences = splitSentences(topChunk.text());
         Set<String> questionTerms = meaningfulTerms(question);
         List<RankedSentence> ranked = new ArrayList<>();
-        for (int i = 0; i < sentences.length; i++) {
-            String sentence = sentences[i].trim();
+        for (int i = 0; i < sentences.size(); i++) {
+            String sentence = sentences.get(i).trim();
             if (!sentence.isBlank()) {
                 ranked.add(new RankedSentence(i, sentence, overlap(questionTerms, meaningfulTerms(sentence))));
             }
         }
-        List<RankedSentence> selected = ranked.stream()
-                .sorted(Comparator.comparingInt(RankedSentence::overlap).reversed()
-                        .thenComparingInt(RankedSentence::position))
-                .limit(2)
-                .sorted(Comparator.comparingInt(RankedSentence::position))
-                .toList();
+        List<RankedSentence> selected;
+        if (PROCEDURE_QUESTION.matcher(question).find()) {
+            selected = longestNumberedSequence(ranked);
+            if (selected.isEmpty()) {
+                selected = ranked.stream().filter(sentence -> sentence.overlap() > 0).toList();
+            }
+        } else {
+            boolean asksAboutYear = YEAR_QUESTION.matcher(question).find();
+            selected = ranked.stream()
+                    .sorted(Comparator.comparingInt((RankedSentence sentence) ->
+                                    asksAboutYear && YEAR_THRESHOLD_SENTENCE.matcher(sentence.text()).find() ? 1 : 0)
+                            .reversed()
+                            .thenComparing(Comparator.comparingInt(RankedSentence::overlap).reversed())
+                            .thenComparingInt(RankedSentence::position))
+                    .limit(2)
+                    .sorted(Comparator.comparingInt(RankedSentence::position))
+                    .toList();
+        }
         return selected.stream()
                 .map(sentence -> sentence.text() + " [" + topChunk.filename() + " - Page " + topChunk.page() + "]")
                 .collect(java.util.stream.Collectors.joining(" "));
+    }
+
+    private List<String> splitSentences(String text) {
+        String[] parts = text.split("(?<=[.!?])\\s+");
+        List<String> sentences = new ArrayList<>();
+        for (int i = 0; i < parts.length; i++) {
+            String part = parts[i].trim();
+            if (part.matches("\\d+[.)]") && i + 1 < parts.length) {
+                sentences.add(part + " " + parts[++i].trim());
+            } else if (!part.isBlank()) {
+                sentences.add(part);
+            }
+        }
+        return sentences;
+    }
+
+    private List<RankedSentence> longestNumberedSequence(List<RankedSentence> sentences) {
+        List<List<RankedSentence>> sequences = new ArrayList<>();
+        List<RankedSentence> current = new ArrayList<>();
+        int previousNumber = -1;
+        for (RankedSentence sentence : sentences) {
+            Matcher step = NUMBERED_STEP.matcher(sentence.text());
+            if (!step.matches()) {
+                if (!current.isEmpty()) sequences.add(List.copyOf(current));
+                current.clear();
+                previousNumber = -1;
+                continue;
+            }
+            int number = Integer.parseInt(step.group(1));
+            if (!current.isEmpty() && number != previousNumber + 1) {
+                sequences.add(List.copyOf(current));
+                current.clear();
+            }
+            current.add(sentence);
+            previousNumber = number;
+        }
+        if (!current.isEmpty()) sequences.add(List.copyOf(current));
+        return sequences.stream()
+                .max(Comparator.<List<RankedSentence>>comparingInt(List::size)
+                        .thenComparingInt(sequence -> sequence.stream()
+                                .mapToInt(RankedSentence::overlap).sum()))
+                .orElse(List.of());
     }
 
     private Set<String> meaningfulTerms(String text) {

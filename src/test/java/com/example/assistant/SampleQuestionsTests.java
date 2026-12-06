@@ -100,6 +100,40 @@ class SampleQuestionsTests {
         }
     }
 
+    @Test
+    void northfieldQuestionsUseTheOriginalKnowledgeBasePdf() throws Exception {
+        List<NorthfieldQuestion> questions = List.of(
+                new NorthfieldQuestion("QN2", "Can a first-year student apply for the Merit Scholarship?"),
+                new NorthfieldQuestion("QN3", "How do I request a transcript?"),
+                new NorthfieldQuestion("QN4", "What are the library timings?"),
+                new NorthfieldQuestion("QN8", "I am a second-year student with a GPA of 8.2 and I do not have a sports scholarship. Am I eligible for the Merit Scholarship?"),
+                new NorthfieldQuestion("QN10", "I am a fifth-year student with a GPA of 9.0 and I do not have a sports scholarship. Am I eligible for the Merit Scholarship?"),
+                new NorthfieldQuestion("QN11", "I am a fourth-year student with a GPA of exactly 8.0 and I do not have a sports scholarship. Am I eligible for the Merit Scholarship?"),
+                new NorthfieldQuestion("QN12", "I am a second-year student with a GPA of 8.2. Am I eligible for the Merit Scholarship?"));
+        String adminToken = register("northfield");
+        String assistantToken = assistantToken(adminToken);
+        Path pdf = Path.of("sample_data", "demo", "Northfield_University_Sample_Knowledge_Base.pdf");
+        MockMultipartFile file = new MockMultipartFile("file", pdf.getFileName().toString(),
+                "application/pdf", Files.readAllBytes(pdf));
+        mvc.perform(multipart("/api/documents")
+                        .file(file)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isCreated());
+
+        Long orgId = assistants.findByPublicTokenAndActiveTrue(assistantToken).orElseThrow().getOrgId();
+        RetrievalService.RelevanceSignals fillerSignals = retrieval.inspectRelevance(orgId,
+                "What is the minimum GPA required exactly?");
+        assertTrue(fillerSignals.salientTermCoverage() >= 0.75);
+
+        for (NorthfieldQuestion testCase : questions) {
+            printRelevanceSignals(assistantToken, testCase.question());
+            JsonNode response = ask(assistantToken, testCase.question());
+            String answer = response.path("answer").asText();
+            assertFalse(answer.isBlank(), testCase.id() + " returned an empty answer");
+            System.out.printf("%s actual response: %s%n", testCase.id(), answer);
+        }
+    }
+
     private void assertExpectedVerdict(String question, JsonNode response, String organization,
                                        String assistantToken) {
         String expected = EXPECTED_VERDICTS.get(question);
@@ -172,4 +206,6 @@ class SampleQuestionsTests {
                 .andReturn().getResponse().getContentAsString();
         return mapper.readTree(body).path("publicToken").asText();
     }
+
+    private record NorthfieldQuestion(String id, String question) {}
 }

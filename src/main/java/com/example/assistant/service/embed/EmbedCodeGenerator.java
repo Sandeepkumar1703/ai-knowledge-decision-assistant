@@ -12,6 +12,8 @@ import java.util.Map;
 public class EmbedCodeGenerator {
     private static final String SOURCE_PLACEHOLDER = "{{src}}";
     private static final String STYLE_PLACEHOLDER = "{{style}}";
+    private static final String CHAT_WIDGET_STYLE =
+            "border:0;width:100%;max-width:480px;height:min(600px,80vh);min-height:360px;";
     private static final String FULL_WIDTH_STYLE =
             "border:0;width:100%;height:min(700px,85vh);min-height:360px;";
     private final String iframeTemplate;
@@ -30,10 +32,13 @@ public class EmbedCodeGenerator {
 
     public Map<String, String> generate(String origin, String token) {
         String assistantUrl = origin + "/a/" + token;
+        String chatWidget = iframe(assistantUrl, CHAT_WIDGET_STYLE);
         String fullWidth = iframe(assistantUrl, FULL_WIDTH_STYLE);
         return Map.of(
-                "iframe", fullWidth,
-                "script", script(origin, token, fullWidth));
+                "iframe", chatWidget,
+                "script", script(origin, token, chatWidget, "chat-widget"),
+                "fullWidthIframe", fullWidth,
+                "fullWidthScript", script(origin, token, fullWidth, "full-width"));
     }
 
     private String iframe(String assistantUrl, String style) {
@@ -41,10 +46,11 @@ public class EmbedCodeGenerator {
                 .replace(STYLE_PLACEHOLDER, style);
     }
 
-    private String script(String origin, String token, String iframe) {
+    private String script(String origin, String token, String iframe, String layout) {
         String encodedIframe = Base64.getEncoder().encodeToString(iframe.getBytes(StandardCharsets.UTF_8));
         return "<script src=\"" + escapeAttribute(origin + "/embed.js")
                 + "\" data-token=\"" + escapeAttribute(token)
+                + "\" data-layout=\"" + layout
                 + "\" data-iframe=\"" + encodedIframe + "\"></script>";
     }
 

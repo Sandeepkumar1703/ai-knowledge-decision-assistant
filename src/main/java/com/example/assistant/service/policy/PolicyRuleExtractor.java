@@ -16,6 +16,8 @@ public class PolicyRuleExtractor {
     private static final Set<String> RULE_FIELDS =
             Set.of("field", "operator", "value", "kind", "sourceDoc", "page");
     private static final Set<String> OPERATORS = Set.of(">=", "<=", "==", "!=", "IN");
+    private static final Map<String, Integer> ORDINAL_NUMBERS = Map.of(
+            "first", 1, "second", 2, "third", 3, "fourth", 4, "fifth", 5, "sixth", 6);
     private static final String NUMBER = "[0-9]+(?:\\.[0-9]+)?";
     private static final String PERCENT = "(?:\\s*(?:percent|%))?";
     private static final Pattern NUMERIC_FIELDS = Pattern.compile(
@@ -28,6 +30,20 @@ public class PolicyRuleExtractor {
             "(?i)\\b(?:at most|not more than|maximum(?:\\s+of)?|no more than|less than or equal to|<=)\\s*(" + NUMBER + ")" + PERCENT);
     private static final Pattern BETWEEN = Pattern.compile(
             "(?i)\\bbetween\\s*(" + NUMBER + ")" + PERCENT + "\\s+and\\s+(" + NUMBER + ")" + PERCENT);
+    private static final Pattern MINIMUM_YEAR = Pattern.compile(
+            "(?i)\\b(?:(first|second|third|fourth|fifth|sixth|[1-6](?:st|nd|rd|th)?)\\s*-?\\s*year"
+                    + "\\s+(?:or\\s+)?above|year\\s+([1-6])\\s+(?:or\\s+)?above)\\b");
+    private static final Pattern RENEWAL_SENTENCE = Pattern.compile("(?i)\\brenewals?\\b");
+    private static final Pattern QUALITATIVE_STANDING = Pattern.compile(
+            "(?i)\\b(?:good\\s+)?academic\\s+standing\\b");
+    private static final Pattern GENERIC_MANDATORY_BOILERPLATE = Pattern.compile(
+            "(?i)\\b(?:applicants?\\s+must\\s+meet\\s+every\\s+mandatory\\s+criterion|"
+                    + "an?\\s+applicant\\s+must\\s+satisfy\\s+all\\s+of\\s+the\\s+following\\s+requirements)\\b");
+    private static final Pattern MISSING_RECORD_REVIEW = Pattern.compile(
+            "(?i)\\b(?:if a required record is missing|status cannot be confirmed|"
+                    + "referred for manual review)\\b");
+    private static final Pattern NO_ACTIVE_DISCIPLINARY_SUSPENSION = Pattern.compile(
+            "(?i)\\bno\\s+active\\s+major\\s+disciplinary\\s+suspension\\b");
     private static final Pattern POLICY_CONDITION = Pattern.compile(
             "(?i)\\b(?:must|have to|has to|need to|needs to|required|requires?|only if|eligible|eligibility|"
                     + "qualif\\w*|cannot|can't|not allowed to|disqualif\\w*|at least|minimum|"
@@ -41,6 +57,8 @@ public class PolicyRuleExtractor {
     }
 
     public List<PolicyRule> extractRules(String question, List<RetrievedChunk> chunks) {
+        List<RetrievedChunk> eligibilityChunks = withoutRenewalSentences(chunks);
+        if (eligibilityChunks.isEmpty()) return List.of();
         if (isLlmAvailable()) {
             try {
                 String json = llm.generate(
@@ -48,14 +66,29 @@ public class PolicyRuleExtractor {
                                 + "{\"rules\":[{\"field\":\"gpa\",\"operator\":\">=\",\"value\":8.0,"
                                 + "\"kind\":\"REQUIREMENT\",\"sourceDoc\":\"file.pdf\",\"page\":1}]}. "
                                 + "Use operators >=, <=, ==, !=, IN; kind REQUIREMENT or EXCLUSION. "
-                                + "Every sourceDoc and page must exactly match a supplied chunk. Do not infer rules.",
-                        context(chunks), question);
-                return validate(json, chunks);
+                                + "Every sourceDoc and page must exactly match a supplied chunk. Do not infer rules. "
+                                + "Do not make qualitative criteria such as good academic standing into mandatory rules.",
+                        context(eligibilityChunks), question);
+                return validate(json, eligibilityChunks);
             } catch (RuntimeException ignored) {
-                return regexFallback(chunks);
+                return regexFallback(eligibilityChunks);
             }
         }
-        return regexFallback(chunks);
+        return regexFallback(eligibilityChunks);
+    }
+
+    private List<RetrievedChunk> withoutRenewalSentences(List<RetrievedChunk> chunks) {
+        List<RetrievedChunk> filtered = new ArrayList<>();
+        for (RetrievedChunk chunk : chunks) {
+            String text = Arrays.stream(chunk.text().split("(?<=[.!?])\\s+"))
+                    .filter(sentence -> !RENEWAL_SENTENCE.matcher(sentence).find())
+                    .collect(java.util.stream.Collectors.joining(" "));
+            if (!text.isBlank()) {
+                filtered.add(new RetrievedChunk(chunk.orgId(), chunk.docId(), chunk.filename(), chunk.page(),
+                        chunk.chunkIndex(), text, chunk.score()));
+            }
+        }
+        return List.copyOf(filtered);
     }
 
     private List<PolicyRule> validate(String raw, List<RetrievedChunk> chunks) {
@@ -85,6 +118,7 @@ public class PolicyRuleExtractor {
                 boolean sourceExists = chunks.stream().anyMatch(chunk ->
                         chunk.filename().equals(sourceDoc) && chunk.page() == page);
                 if (!sourceExists) throw new IllegalArgumentException("Rule source is not in retrieved context");
+                if (isQualitativeStandingField(field)) continue;
                 rules.add(new PolicyRule(field, operator, value.deepCopy(), kind, sourceDoc, page));
             }
             return deduplicate(rules);
@@ -130,8 +164,7 @@ public class PolicyRuleExtractor {
         Pattern leaveEntitlement = Pattern.compile("(?i)\\b(?:employees?\\s+)?(?:receive|are entitled to|may take|allowed up to|up to)\\s+([0-9]+)\\s+(weeks?|days?|months?)\\s+of\\s+([a-z][a-z -]+?)(?=\\.|;|,|$)");
         Pattern sportsExclusion = Pattern.compile("(?i)\\b(?:not|no|without|must not|cannot)\\s+(?:hold|have|receive)\\s+(?:a|an|any)?\\s*(?:conflicting\\s+)?(?:full\\s+)?sports scholarship");
         Pattern sportsDisqualification = Pattern.compile("(?i)\\bconflicting\\s+(?:full\\s+)?sports scholarship\\b.{0,80}\\b(?:disqualif\\w*|ineligible|not eligible)\\b");
-        Pattern goodStanding = Pattern.compile("(?i)\\bgood academic standing\\b");
-        Pattern genericExclusion = Pattern.compile("(?i)\\b(?:must not|cannot|not allowed to|not hold|not have|without)\\s+(?:a|an|any)?\\s*([a-z][a-z -]{2,40}?)(?=\\s+(?:and|or|if|when)\\b|[.;,]|$)");
+        Pattern genericExclusion = Pattern.compile("(?i)\\b(?:must not|cannot|not allowed to|not hold|not have|without|no)\\s+(?:a|an|any)?\\s*([a-z][a-z -]{2,40}?)(?=\\s+(?:and|or|if|when)\\b|[.;,]|$)");
 
         for (RetrievedChunk chunk : chunks) {
             int firstRuleForChunk = rules.size();
@@ -140,6 +173,13 @@ public class PolicyRuleExtractor {
             while (matcher.find()) {
                 rules.add(rule("year", ">=", number(matcher.group(1)), PolicyRule.Kind.REQUIREMENT, chunk));
                 rules.add(rule("year", "<=", number(matcher.group(2)), PolicyRule.Kind.REQUIREMENT, chunk));
+            }
+            matcher = MINIMUM_YEAR.matcher(chunk.text());
+            while (matcher.find()) {
+                String ordinal = matcher.group(1);
+                int minimumYear = ordinal == null ? Integer.parseInt(matcher.group(2)) : ordinalNumber(ordinal);
+                rules.add(rule("year", ">=", number(Integer.toString(minimumYear)),
+                        PolicyRule.Kind.REQUIREMENT, chunk));
             }
             matcher = leaveEntitlement.matcher(chunk.text());
             while (matcher.find()) {
@@ -156,9 +196,9 @@ public class PolicyRuleExtractor {
                 rules.add(rule("sports_scholarship", "==", mapper.getNodeFactory().booleanNode(true),
                         PolicyRule.Kind.EXCLUSION, chunk));
             }
-            if (goodStanding.matcher(chunk.text()).find()) {
-                rules.add(rule("good_academic_standing", "==", mapper.getNodeFactory().booleanNode(true),
-                        PolicyRule.Kind.REQUIREMENT, chunk));
+            if (NO_ACTIVE_DISCIPLINARY_SUSPENSION.matcher(chunk.text()).find()) {
+                rules.add(rule("active_major_disciplinary_suspension", "==",
+                        mapper.getNodeFactory().booleanNode(true), PolicyRule.Kind.EXCLUSION, chunk));
             }
             matcher = genericExclusion.matcher(chunk.text());
             while (matcher.find()) {
@@ -176,12 +216,16 @@ public class PolicyRuleExtractor {
 
     private boolean hasUnsupportedMandatoryClause(String text, List<PolicyRule> extractedRules) {
         for (String sentence : text.split("(?<=[.!?])\\s+")) {
+            if (MISSING_RECORD_REVIEW.matcher(sentence).find()) continue;
+            sentence = GENERIC_MANDATORY_BOILERPLATE.matcher(sentence).replaceAll("");
             boolean mandatoryScope = false;
             String clauses = sentence.replaceAll("(?i)(\\bbetween\\s+" + NUMBER + PERCENT
                     + ")\\s+and\\s+(" + NUMBER + PERCENT + ")", "$1 AND_RANGE $2")
+                    .replaceAll("(?i)\\bor\\s+above\\b", "OR_ABOVE")
                     .replaceAll("(?i)\\bor\\s+more\\b", "OR_MORE");
             for (String rawClause : clauses.split("(?i)[,;]|\\b(?:and|or)\\b")) {
-                String clause = rawClause.replace("OR_MORE", "or more");
+                String clause = rawClause.replace("OR_ABOVE", "or above").replace("OR_MORE", "or more");
+                if (QUALITATIVE_STANDING.matcher(clause).find()) continue;
                 if (POLICY_CONDITION.matcher(clause).find()) mandatoryScope = true;
                 if (mandatoryScope && !clause.isBlank() && !matchesExtractedRule(clause, extractedRules)) {
                     return true;
@@ -216,10 +260,21 @@ public class PolicyRuleExtractor {
                     break;
                 }
             }
+            if (!valueFound && normalizedField.equals("year")) {
+                Matcher ordinalYears = MINIMUM_YEAR.matcher(clause);
+                while (ordinalYears.find()) {
+                    String ordinal = ordinalYears.group(1);
+                    int year = ordinal == null ? Integer.parseInt(ordinalYears.group(2)) : ordinalNumber(ordinal);
+                    if (java.math.BigDecimal.valueOf(year).compareTo(value.decimalValue()) == 0) {
+                        valueFound = true;
+                        break;
+                    }
+                }
+            }
             if (!valueFound) return false;
             return switch (rule.operator()) {
                 case ">=" -> Pattern.compile("(?i)\\b(?:requires?|at least|minimum(?: of)?|no less than|"
-                        + "greater than or equal to|or more|between)\\b|>=").matcher(clause).find()
+                        + "greater than or equal to|or more|or above|and above|between)\\b|>=").matcher(clause).find()
                         || isYearRangeClause(normalizedField, clause);
                 case "<=" -> Pattern.compile("(?i)\\b(?:at most|not more than|maximum(?: of)?|no more than|"
                         + "less than or equal to|between)\\b|<=").matcher(clause).find()
@@ -282,6 +337,16 @@ public class PolicyRuleExtractor {
 
     private JsonNode number(String value) {
         return mapper.getNodeFactory().numberNode(Double.parseDouble(value));
+    }
+
+    private int ordinalNumber(String ordinal) {
+        Integer word = ORDINAL_NUMBERS.get(ordinal.toLowerCase(Locale.ROOT));
+        return word != null ? word : Integer.parseInt(ordinal.replaceAll("(?i)(st|nd|rd|th)$", ""));
+    }
+
+    private boolean isQualitativeStandingField(String field) {
+        String normalized = normalize(field);
+        return normalized.equals("good_academic_standing") || normalized.equals("academic_standing");
     }
 
     private List<PolicyRule> deduplicate(List<PolicyRule> rules) {

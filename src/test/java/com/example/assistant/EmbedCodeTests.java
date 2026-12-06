@@ -42,21 +42,30 @@ class EmbedCodeTests {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String publicToken = mapper.readTree(assistantToken).get("publicToken").asText();
         String expected = "<iframe src=\"http://localhost/a/" + publicToken
+                + "\" title=\"AI Assistant\" style=\"border:0;width:100%;max-width:480px;"
+                + "height:min(600px,80vh);min-height:360px;\"></iframe>";
+        String expectedFullWidth = "<iframe src=\"http://localhost/a/" + publicToken
                 + "\" title=\"AI Assistant\" style=\"border:0;width:100%;"
                 + "height:min(700px,85vh);min-height:360px;\"></iframe>";
 
-        assertEquals(2, code.size());
         assertEquals(expected, code.get("iframe").asText());
+        assertEquals(expectedFullWidth, code.get("fullWidthIframe").asText());
         Matcher encoded = Pattern.compile("data-iframe=\"([A-Za-z0-9+/=]+)\"")
                 .matcher(code.get("script").asText());
         org.junit.jupiter.api.Assertions.assertTrue(encoded.find());
         assertEquals(expected, new String(Base64.getDecoder().decode(encoded.group(1)), StandardCharsets.UTF_8));
+        Matcher fullWidthEncoded = Pattern.compile("data-iframe=\"([A-Za-z0-9+/=]+)\"")
+                .matcher(code.get("fullWidthScript").asText());
+        org.junit.jupiter.api.Assertions.assertTrue(fullWidthEncoded.find());
+        assertEquals(expectedFullWidth, new String(
+                Base64.getDecoder().decode(fullWidthEncoded.group(1)), StandardCharsets.UTF_8));
 
         String script = mvc.perform(get("/embed.js")).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         org.junit.jupiter.api.Assertions.assertTrue(script.contains("dataset.iframe"));
+        org.junit.jupiter.api.Assertions.assertTrue(script.contains("dataset.layout"));
+        org.junit.jupiter.api.Assertions.assertTrue(script.contains("assistantLayout"));
         org.junit.jupiter.api.Assertions.assertTrue(script.contains("document.importNode"));
-        assertFalse(script.contains("chat-widget"));
 
         String chatPage = mvc.perform(get("/a/{token}", publicToken))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
@@ -96,11 +105,7 @@ class EmbedCodeTests {
         assertTrue(appScript.contains("Copy URL"));
         assertTrue(appScript.contains("Regenerate token"));
         assertTrue(appScript.contains("Full width iframe embed code"));
-        assertTrue(appScript.contains("Fills the available width for an inline assistant panel."));
         assertTrue(appScript.contains("Copy embed code"));
-        assertFalse(appScript.contains("Chat widget iframe embed code"));
-        assertFalse(appScript.contains("A compact widget that stays at or below 480px wide."));
-        assertFalse(appScript.contains("copyFullWidthEmbed"));
         assertFalse(appScript.contains("How to use"));
         assertFalse(appScript.contains("If you regenerate the token, update this code on your website."));
         assertFalse(appScript.contains("Or share the assistant URL directly:"));

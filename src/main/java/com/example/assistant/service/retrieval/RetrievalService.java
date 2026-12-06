@@ -18,8 +18,8 @@ public class RetrievalService {
             "these", "they", "this", "those", "to", "too", "us", "was", "we", "were", "what",
             "when", "where", "which", "who", "whom", "whose", "why", "will", "with", "would",
             "you", "your", "am", "already", "eligible", "eligibility", "fifth", "first", "fourth",
-            "full", "sixth",
-            "no", "not", "second", "student", "third", "without", "year");
+            "full", "sixth", "exactly", "maximum", "minimum", "required",
+            "apply", "no", "not", "second", "student", "third", "without", "year");
     private final EmbeddingClient embeddings;
     private final KnowledgeChunkRepository chunks;
     private final double relevanceThreshold;
@@ -104,6 +104,29 @@ public class RetrievalService {
         if (ranked.isEmpty()) return List.of();
         return ranked.stream().map(chunk -> chunk.withScore(
                 confidenceByChunk.getOrDefault(chunkKey(chunk), 0.0))).toList();
+    }
+
+    public List<RetrievedChunk> includeMatchedDocumentChunks(Long orgId, List<RetrievedChunk> matchedChunks) {
+        if (orgId == null) throw new IllegalArgumentException("orgId is required for retrieval");
+        if (matchedChunks.isEmpty()) return List.of();
+
+        Set<Long> documentIds = new HashSet<>();
+        Map<Long, Double> scoreByDocument = new HashMap<>();
+        LinkedHashMap<String, RetrievedChunk> results = new LinkedHashMap<>();
+        for (RetrievedChunk chunk : matchedChunks) {
+            documentIds.add(chunk.docId());
+            scoreByDocument.merge(chunk.docId(), chunk.score(), Math::max);
+            results.putIfAbsent(chunkKey(chunk), chunk);
+        }
+
+        vectorIndexes.getOrDefault(orgId, List.of()).stream()
+                .map(IndexEntry::chunk)
+                .filter(chunk -> documentIds.contains(chunk.docId()))
+                .sorted(Comparator.comparingInt(RetrievedChunk::page)
+                        .thenComparingInt(RetrievedChunk::chunkIndex))
+                .forEach(chunk -> results.putIfAbsent(chunkKey(chunk),
+                        chunk.withScore(scoreByDocument.get(chunk.docId()))));
+        return List.copyOf(results.values());
     }
 
     public RelevanceSignals inspectRelevance(Long orgId, String question) {

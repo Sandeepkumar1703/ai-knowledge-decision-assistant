@@ -214,13 +214,19 @@ JPA entities create/update the schema automatically at startup (`spring.jpa.hibe
 
 ## Embed code
 
-The dashboard and `GET /api/assistant/embed-code` use one shared generator to provide a responsive full-width iframe (the endpoint substitutes the deployment origin and token). It fills its containing element for an inline assistant panel:
+The dashboard and `GET /api/assistant/embed-code` use one shared generator and offer two responsive iframe variants (the endpoint substitutes the deployment origin and token). **Chat widget** keeps a compact embedded panel at up to 480px wide:
+
+```html
+<iframe src="http://localhost:8080/a/ASSISTANT_TOKEN" title="AI Assistant" style="border:0;width:100%;max-width:480px;height:min(600px,80vh);min-height:360px;"></iframe>
+```
+
+**Full width** fills its containing element for an inline assistant panel:
 
 ```html
 <iframe src="http://localhost:8080/a/ASSISTANT_TOKEN" title="AI Assistant" style="border:0;width:100%;height:min(700px,85vh);min-height:360px;"></iframe>
 ```
 
-The endpoint returns `iframe` and `script` fields containing the same full-width iframe markup; the script encodes it in `data-iframe`, and `/embed.js` decodes and inserts it. The external-page demo is [`src/main/resources/static/external_page.html`](src/main/resources/static/external_page.html); it accepts `?token=ASSISTANT_TOKEN&assistantOrigin=https%3A%2F%2Fassistant.example.com` for a deployed assistant and defaults to `http://localhost:8080` for local demos.
+The endpoint retains the `iframe` and `script` response fields for the Chat widget and also returns `fullWidthIframe` and `fullWidthScript`. Each generated script encodes the same iframe markup exposed by its corresponding iframe field in `data-iframe`; `/embed.js` decodes and inserts either layout. The external-page demo is [`src/main/resources/static/external_page.html`](src/main/resources/static/external_page.html); it accepts `?token=ASSISTANT_TOKEN&assistantOrigin=https%3A%2F%2Fassistant.example.com` for a deployed assistant and defaults to `http://localhost:8080` for local demos.
 
 ### Visitor chat responsive check
 
