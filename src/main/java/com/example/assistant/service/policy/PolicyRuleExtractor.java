@@ -130,6 +130,7 @@ public class PolicyRuleExtractor {
         Pattern leaveEntitlement = Pattern.compile("(?i)\\b(?:employees?\\s+)?(?:receive|are entitled to|may take|allowed up to|up to)\\s+([0-9]+)\\s+(weeks?|days?|months?)\\s+of\\s+([a-z][a-z -]+?)(?=\\.|;|,|$)");
         Pattern sportsExclusion = Pattern.compile("(?i)\\b(?:not|no|without|must not|cannot)\\s+(?:hold|have|receive)\\s+(?:a|an|any)?\\s*(?:conflicting\\s+)?(?:full\\s+)?sports scholarship");
         Pattern sportsDisqualification = Pattern.compile("(?i)\\bconflicting\\s+(?:full\\s+)?sports scholarship\\b.{0,80}\\b(?:disqualif\\w*|ineligible|not eligible)\\b");
+        Pattern goodStanding = Pattern.compile("(?i)\\bgood academic standing\\b");
         Pattern genericExclusion = Pattern.compile("(?i)\\b(?:must not|cannot|not allowed to|not hold|not have|without)\\s+(?:a|an|any)?\\s*([a-z][a-z -]{2,40}?)(?=\\s+(?:and|or|if|when)\\b|[.;,]|$)");
 
         for (RetrievedChunk chunk : chunks) {
@@ -154,6 +155,10 @@ public class PolicyRuleExtractor {
             if (matcher.find()) {
                 rules.add(rule("sports_scholarship", "==", mapper.getNodeFactory().booleanNode(true),
                         PolicyRule.Kind.EXCLUSION, chunk));
+            }
+            if (goodStanding.matcher(chunk.text()).find()) {
+                rules.add(rule("good_academic_standing", "==", mapper.getNodeFactory().booleanNode(true),
+                        PolicyRule.Kind.REQUIREMENT, chunk));
             }
             matcher = genericExclusion.matcher(chunk.text());
             while (matcher.find()) {
@@ -213,7 +218,7 @@ public class PolicyRuleExtractor {
             }
             if (!valueFound) return false;
             return switch (rule.operator()) {
-                case ">=" -> Pattern.compile("(?i)\\b(?:at least|minimum(?: of)?|no less than|"
+                case ">=" -> Pattern.compile("(?i)\\b(?:requires?|at least|minimum(?: of)?|no less than|"
                         + "greater than or equal to|or more|between)\\b|>=").matcher(clause).find()
                         || isYearRangeClause(normalizedField, clause);
                 case "<=" -> Pattern.compile("(?i)\\b(?:at most|not more than|maximum(?: of)?|no more than|"
@@ -226,6 +231,7 @@ public class PolicyRuleExtractor {
             return Pattern.compile("(?i)\\b(?:not|no|without|cannot|can't|disqualif\\w*)\\b")
                         .matcher(clause).find();
         }
+        if (value.isBoolean()) return value.asBoolean();
         return clause.toLowerCase(Locale.ROOT).contains(value.asText().toLowerCase(Locale.ROOT));
     }
 

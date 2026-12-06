@@ -2,6 +2,8 @@ package com.example.assistant;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.assistant.repository.AssistantRepository;
+import com.example.assistant.service.retrieval.RetrievalService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -12,10 +14,12 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -25,6 +29,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class SampleQuestionsTests {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
+    @Autowired AssistantRepository assistants;
+    @Autowired RetrievalService retrieval;
+
+    private static final Map<String, String> EXPECTED_VERDICTS = Map.of(
+            "I am a second-year student with a GPA of 8.2 and I already have a full sports scholarship. "
+                    + "Am I eligible for the Merit Scholarship?", "NOT_ELIGIBLE",
+            "I am a third-year student with a GPA of 7.2 and I do not have a sports scholarship. "
+                    + "Am I eligible for the Merit Scholarship?", "NOT_ELIGIBLE",
+            "I am a second-year student with a GPA of 8.2. Am I eligible for the Merit Scholarship?",
+            "NEEDS_REVIEW");
 
     @Test
     void sampleQuestionsRunAndOutOfScopeQueriesAreRejected() throws Exception {
@@ -46,6 +60,9 @@ class SampleQuestionsTests {
 
             for (JsonNode sample : organization.getValue()) {
                 String question = sample.path("question").asText();
+                if (shouldPrintSignals(question)) {
+                    printRelevanceSignals(assistantToken, question);
+                }
                 JsonNode request = mapper.createObjectNode()
                         .put("token", assistantToken)
                         .put("question", question);
@@ -56,13 +73,67 @@ class SampleQuestionsTests {
                         .andReturn().getResponse().getContentAsString();
                 JsonNode response = mapper.readTree(responseBody);
                 assertTrue(response.hasNonNull("answer"), organization.getKey() + ": " + question);
+                assertExpectedVerdict(question, response, organization.getKey(), assistantToken);
                 if (sample.path("type").asText().equals("out_of_scope")) {
                     assertTrue(response.path("answer").asText()
                                     .contains("knowledge base does not contain"),
                             organization.getKey() + ": " + question);
+                    assertFalse(retrieval.inspectRelevance(
+                            assistants.findByPublicTokenAndActiveTrue(assistantToken).orElseThrow().getOrgId(),
+                            question).accepted(), organization.getKey() + ": " + question);
                 }
             }
+
+            List<String> extraOutOfScope = organization.getKey().equals("greenfield")
+                    ? List.of("What is the cafeteria menu today?", "What is the cost of the bus pass?",
+                            "Who is the vice chancellor?", "What is the hostel fee for Sundays?")
+                    : List.of();
+            for (String question : extraOutOfScope) {
+                JsonNode response = ask(assistantToken, question);
+                assertTrue(response.path("answer").asText().contains("knowledge base does not contain"),
+                        organization.getKey() + ": " + question);
+                assertFalse(retrieval.inspectRelevance(
+                        assistants.findByPublicTokenAndActiveTrue(assistantToken).orElseThrow().getOrgId(), question)
+                        .accepted(), organization.getKey() + ": " + question);
+                printRelevanceSignals(assistantToken, question);
+            }
         }
+    }
+
+    private void assertExpectedVerdict(String question, JsonNode response, String organization,
+                                       String assistantToken) {
+        String expected = EXPECTED_VERDICTS.get(question);
+        if (expected != null) {
+            assertEquals(expected, response.path("verdict").asText(), organization + ": " + question);
+            assertTrue(retrieval.inspectRelevance(
+                    assistants.findByPublicTokenAndActiveTrue(assistantToken).orElseThrow().getOrgId(),
+                    question).accepted(), organization + ": " + question);
+        }
+    }
+
+    private JsonNode ask(String assistantToken, String question) throws Exception {
+        JsonNode request = mapper.createObjectNode().put("token", assistantToken).put("question", question);
+        String responseBody = mvc.perform(post("/api/ask")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsBytes(request)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        return mapper.readTree(responseBody);
+    }
+
+    private boolean shouldPrintSignals(String question) {
+        return EXPECTED_VERDICTS.containsKey(question)
+                || question.equals("How do I file a medical claim?")
+                || question.equals("What is the minimum GPA for the Merit Scholarship?")
+                || question.equals("What is the parking fee for staff?");
+    }
+
+    private void printRelevanceSignals(String assistantToken, String question) {
+        Long orgId = assistants.findByPublicTokenAndActiveTrue(assistantToken).orElseThrow().getOrgId();
+        RetrievalService.RelevanceSignals signals = retrieval.inspectRelevance(orgId, question);
+        System.out.printf("Retrieval check: question=\"%s\" salientCoverage=%.3f embeddingSimilarity=%.3f result=%s%n",
+                question, signals.salientTermCoverage(), signals.embeddingSimilarity(),
+                signals.accepted() ? "ACCEPT" : "REJECT");
     }
 
     private void uploadSamplePdfs(String organization, String adminToken) throws Exception {

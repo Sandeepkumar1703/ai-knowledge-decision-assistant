@@ -25,6 +25,6 @@ app:
   embeddings:
     mode: ${EMBEDDINGS_MODE:langchain4j}
   retrieval:
-    confidence-threshold: ${CONFIDENCE_THRESHOLD:0.6}
+    confidence-threshold: ${CONFIDENCE_THRESHOLD:0.75}
   decisions:
     timeout-ms: ${DECISION_TIMEOUT_MS:3000}

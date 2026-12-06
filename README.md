@@ -70,7 +70,7 @@ $env:ANTHROPIC_API_KEY=""
 | Variable | Default | Purpose |
 |---|---|---|
 | `EMBEDDINGS_MODE` | `langchain4j` | Selects MiniLM embeddings; initialization failures fall back to `hashed`. |
-| `CONFIDENCE_THRESHOLD` | `0.6` | Minimum retrieval confidence required to answer. |
+| `CONFIDENCE_THRESHOLD` | `0.75` | Minimum salient-term coverage **or** embedding cosine similarity required to accept a retrieved chunk. |
 | `DECISION_TIMEOUT_MS` | `3000` | Maximum time allowed for structured decision checks. |
 
 ## Docker
@@ -112,7 +112,7 @@ The browser registers or logs in, stores the returned admin JWT, and uses it for
 
 ## Knowledge Processing
 
-PDFBox extracts text page by page. Text is chunked to approximately 500 words with 80-word overlap, never crossing page boundaries. Chunks persist in the database and startup rebuilds each org's in-memory index. Retrieval ranks chunks with lexical overlap and embedding similarity using reciprocal-rank fusion (RRF), considering only chunks with at least one lexical term in common. Its confidence score is the fraction of meaningful question terms present in the chunk; the default `CONFIDENCE_THRESHOLD=0.6` rejects low-overlap results with the not-in-the-knowledge-base response.
+PDFBox extracts text page by page. Text is chunked to approximately 500 words with 80-word overlap, never crossing page boundaries. Chunks persist in the database and startup rebuilds each org's in-memory index. Retrieval ranks chunks with lexical overlap and embedding similarity using reciprocal-rank fusion (RRF). Relevance is measured over salient question terms after removing stopwords, question words, and generic applicant/year filler; a chunk is accepted when either its salient-term coverage or embedding cosine similarity reaches the default `CONFIDENCE_THRESHOLD=0.75`. This also allows a strong embedding match without lexical overlap, while unrelated and cross-organization questions still receive the not-in-the-knowledge-base response.
 
 The default `EMBEDDINGS_MODE=langchain4j` loads the local all-MiniLM-L6-v2 ONNX model through LangChain4j. Startup validates the model before indexing. If model initialization or validation fails, the application logs the error and falls back to `hashed` embeddings so it can still start. Set `EMBEDDINGS_MODE=hashed` to select that mode explicitly; it uses a deterministic 128-dimension hashed lexical vector, **not a semantic embedding model**, and can have hash collisions. Both modes use persisted text chunks and rebuild their in-memory vectors at startup.
 
@@ -214,13 +214,34 @@ JPA entities create/update the schema automatically at startup (`spring.jpa.hibe
 
 ## Embed code
 
-The dashboard and `GET /api/assistant/embed-code` use one shared generator and return this responsive iframe pattern (the endpoint substitutes the deployment origin and token):
+The dashboard and `GET /api/assistant/embed-code` use one shared generator to provide a responsive full-width iframe (the endpoint substitutes the deployment origin and token). It fills its containing element for an inline assistant panel:
 
 ```html
-<iframe src="http://localhost:8080/a/ASSISTANT_TOKEN" title="AI Assistant" style="border:0;width:100%;max-width:480px;height:min(600px,80vh);min-height:360px;"></iframe>
+<iframe src="http://localhost:8080/a/ASSISTANT_TOKEN" title="AI Assistant" style="border:0;width:100%;height:min(700px,85vh);min-height:360px;"></iframe>
 ```
 
-The dashboard copies the `iframe` field returned by the endpoint. The generated `script` field includes the same iframe markup encoded in `data-iframe`; `/embed.js` decodes and inserts that markup, so the script and iframe snippets share the same source, title, and style. The endpoint keeps the existing `iframe` and `script` response fields. The external-page demo is [`src/main/resources/static/external_page.html`](src/main/resources/static/external_page.html); it accepts `?token=ASSISTANT_TOKEN&assistantOrigin=https%3A%2F%2Fassistant.example.com` for a deployed assistant and defaults to `http://localhost:8080` for local demos.
+The endpoint returns `iframe` and `script` fields containing the same full-width iframe markup; the script encodes it in `data-iframe`, and `/embed.js` decodes and inserts it. The external-page demo is [`src/main/resources/static/external_page.html`](src/main/resources/static/external_page.html); it accepts `?token=ASSISTANT_TOKEN&assistantOrigin=https%3A%2F%2Fassistant.example.com` for a deployed assistant and defaults to `http://localhost:8080` for local demos.
+
+### Visitor chat responsive check
+
+Open `/responsive_test.html?token=ASSISTANT_TOKEN` to inspect the assistant in fixed 280×420, 320×480, 380×560, and 480×600 iframes, a 100%-width × 70vh iframe, and a 768px-wide container. For a direct viewport check, open `/a/ASSISTANT_TOKEN` in browser responsive design mode at 280×420, 320×480, 380×560, 480×600, 768×900, and 1280×800. At each size run this in the page console; the result must report `pass: true`:
+
+```js
+(() => {
+  const send = document.querySelector('#send').getBoundingClientRect();
+  const textarea = document.querySelector('#question').getBoundingClientRect();
+  const width = document.documentElement.clientWidth;
+  const height = document.documentElement.clientHeight;
+  const inside = rect => rect.left >= 0 && rect.right <= width && rect.top >= 0 && rect.bottom <= height;
+  return {
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: width,
+    sendInside: inside(send),
+    textareaInside: inside(textarea),
+    pass: document.documentElement.scrollWidth <= width && inside(send) && inside(textarea)
+  };
+})();
+```
 
 ## Mandatory Limits
 

@@ -31,10 +31,15 @@ async function copyText(text) {
   }
 }
 
-function auth() {
-  app.innerHTML = `<section class="auth-shell"><div class="auth panel"><div class="brand-mark">AI</div><h1>Knowledge Assistant</h1><p class="muted">Register an organization or sign in to manage your assistant.</p><div id="authError" class="error" role="alert" hidden></div><label>Organization name <span class="register-only">(registration only)</span><input id="orgName" autocomplete="organization" placeholder="Northfield University"></label><label>Email<input id="email" type="email" autocomplete="email" placeholder="admin@example.com"></label><label>Password<input id="password" type="password" autocomplete="current-password" placeholder="At least 8 characters"></label><div class="auth-actions"><button id="loginBtn" type="button">Log in</button><button id="registerBtn" class="secondary" type="button">Register</button></div></div></section>`;
-  document.querySelector('#loginBtn').addEventListener('click', login);
-  document.querySelector('#registerBtn').addEventListener('click', register);
+function auth(registering = false) {
+  app.innerHTML = `<section class="auth-shell"><div class="auth panel"><div class="brand-mark">AI</div><h1>${registering ? 'Create an organization account' : 'Knowledge Assistant'}</h1><p class="muted">${registering ? 'Register your organization to manage its assistant.' : 'Sign in to manage your assistant.'}</p><div id="authError" class="error" role="alert" hidden></div><div id="orgNameField"${registering ? '' : ' hidden'}><label for="orgName">Organization name</label><input id="orgName" autocomplete="organization" placeholder="Enter your organization name"></div><label for="email">Email</label><input id="email" type="email" autocomplete="email" placeholder="name@organization.com"><label for="password">Password</label><input id="password" type="password" autocomplete="${registering ? 'new-password' : 'current-password'}" placeholder="${registering ? 'Create a password' : 'Enter your password'}"><div class="auth-actions">${registering ? '<button id="registerBtn" type="button">Register</button><button id="loginModeBtn" class="secondary" type="button">Log in</button>' : '<button id="loginBtn" type="button">Log in</button><button id="registerModeBtn" class="secondary" type="button">Register</button>'}</div></div></section>`;
+  if (registering) {
+    document.querySelector('#registerBtn').addEventListener('click', register);
+    document.querySelector('#loginModeBtn').addEventListener('click', () => auth());
+  } else {
+    document.querySelector('#loginBtn').addEventListener('click', login);
+    document.querySelector('#registerModeBtn').addEventListener('click', () => auth(true));
+  }
 }
 
 function authError(message) {
@@ -196,7 +201,7 @@ async function renderAssistant() {
   if (!embed.ok) return viewError(embed.data.detail || 'Unable to load embed code.');
   const publicUrl = location.origin + '/a/' + encodeURIComponent(response.data.publicToken);
   const iframeCode = embed.data.iframe;
-  view.innerHTML = `<div class="view-heading"><div><p class="eyebrow">ASSISTANT</p><h1>Public assistant</h1></div></div><div class="panel"><label>Assistant URL<div class="copy-row"><input id="assistantUrl" readonly value="${publicUrl}"><button id="copyUrl" class="secondary" type="button">Copy URL</button></div></label><button id="regenerate" class="danger-button" type="button">Regenerate token</button><p class="warning">Regenerating invalidates the old assistant URL and embed code immediately.</p></div><div class="panel"><label for="embedCode">Iframe embed code</label><textarea id="embedCode" class="code-box" readonly rows="5">${escapeHtml(iframeCode)}</textarea><button id="copyEmbed" class="secondary" type="button">Copy embed code</button><p class="muted">Paste this code into the HTML of any web page where you want the chat to appear. Visitors can use it without logging in.</p><p><strong>How to use</strong></p><ol><li>Click <strong>Copy embed code</strong>.</li><li>Paste it into your page's HTML or an "Embed / Custom HTML" block.</li><li>Publish the page.</li></ol><p class="warning">If you regenerate the token, update this code on your website.</p><p>Or share the assistant URL directly: <a href="${escapeHtml(publicUrl)}" target="_blank" rel="noopener">Assistant URL</a></p></div>`;
+  view.innerHTML = `<div class="view-heading"><div><p class="eyebrow">ASSISTANT</p><h1>Public assistant</h1></div></div><div class="panel"><label for="assistantUrl">Assistant URL</label><div class="copy-row"><input id="assistantUrl" readonly value="${publicUrl}"><button id="copyUrl" class="secondary" type="button">Copy URL</button></div><button id="regenerate" class="danger-button" type="button">Regenerate token</button><p class="warning">Regenerating invalidates the old assistant URL and embed code immediately.</p></div><div class="panel"><label for="embedCode">Full width iframe embed code</label><p class="muted">Fills the available width for an inline assistant panel.</p><textarea id="embedCode" class="code-box" readonly rows="5" wrap="soft">${escapeHtml(iframeCode)}</textarea><button id="copyEmbed" class="secondary" type="button">Copy embed code</button></div>`;
   document.querySelector('#copyUrl').addEventListener('click', async () => {
     const copied = await copyText(publicUrl);
     document.querySelector('#copyUrl').textContent = copied ? 'Copied' : 'Copy failed';

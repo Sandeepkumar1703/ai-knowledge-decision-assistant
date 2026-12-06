@@ -42,7 +42,7 @@ public class AskPipeline {
                        BooleanDecision booleanDecision, ScoreDecision scoreDecision,
                        ChoiceDecision choiceDecision, DecompositionService decompositionService,
                        PolicyRuleExtractor ruleExtractor, LlmClient llm, UsageEventRepository usage,
-                       @Value("${app.retrieval.confidence-threshold:0.35}") double threshold,
+                       @Value("${app.retrieval.confidence-threshold:0.75}") double threshold,
                        @Value("${app.decisions.timeout-ms:3000}") long decisionTimeoutMs) {
         this.retrieval = retrieval;
         this.classifier = classifier;

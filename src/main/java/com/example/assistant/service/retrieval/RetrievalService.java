@@ -16,18 +16,27 @@ public class RetrievalService {
             "hers", "him", "his", "how", "i", "if", "in", "into", "is", "it", "its", "me",
             "my", "of", "on", "or", "our", "ours", "she", "that", "the", "their", "them",
             "these", "they", "this", "those", "to", "too", "us", "was", "we", "were", "what",
-            "when", "where", "which", "who", "why", "will", "with", "would", "you", "your");
+            "when", "where", "which", "who", "whom", "whose", "why", "will", "with", "would",
+            "you", "your", "am", "already", "eligible", "eligibility", "fifth", "first", "fourth",
+            "full", "sixth",
+            "no", "not", "second", "student", "third", "without", "year");
     private final EmbeddingClient embeddings;
     private final KnowledgeChunkRepository chunks;
+    private final double relevanceThreshold;
     private final Map<Long, List<IndexEntry>> vectorIndexes = new ConcurrentHashMap<>();
 
-    public RetrievalService(EmbeddingClient embeddings, KnowledgeChunkRepository chunks) {
+    public RetrievalService(EmbeddingClient embeddings, KnowledgeChunkRepository chunks,
+                            @org.springframework.beans.factory.annotation.Value(
+                                    "${app.retrieval.confidence-threshold:0.75}") double relevanceThreshold) {
         this.embeddings = embeddings;
         this.chunks = chunks;
+        this.relevanceThreshold = relevanceThreshold;
     }
 
     private record IndexEntry(RetrievedChunk chunk, float[] vector) {}
-    private record ScoredEntry(IndexEntry entry, double lexicalScore, double vectorScore) {}
+    private record ScoredEntry(IndexEntry entry, double lexicalScore, double vectorScore,
+                               RelevanceSignals signals) {}
+    public record RelevanceSignals(double salientTermCoverage, double embeddingSimilarity, boolean accepted) {}
 
     @PostConstruct
     public void rebuildIndex() {
@@ -73,8 +82,9 @@ public class RetrievalService {
             RetrievedChunk chunk = entry.chunk();
             double lexicalScore = bm25Score(question, chunk.text());
             double vectorScore = EmbeddingClient.cosine(query, entry.vector());
-            if (lexicalScore <= 0.0) continue;
-            candidates.add(new ScoredEntry(entry, lexicalScore, vectorScore));
+            RelevanceSignals signals = relevanceSignals(queryTerms, entry, vectorScore);
+            if (!signals.accepted()) continue;
+            candidates.add(new ScoredEntry(entry, lexicalScore, vectorScore, signals));
         }
 
         for (ScoredEntry candidate : candidates) {
@@ -84,7 +94,8 @@ public class RetrievalService {
             String key = chunkKey(chunk);
             rankedChunks.merge(key,
                     chunk.withScore(rrf), (left, right) -> right);
-            confidenceByChunk.merge(key, candidate.lexicalScore() / queryTerms.size(), Math::max);
+            confidenceByChunk.merge(key, Math.max(candidate.signals().salientTermCoverage(),
+                    candidate.signals().embeddingSimilarity()), Math::max);
         }
 
         List<RetrievedChunk> ranked = rankedChunks.values().stream()
@@ -93,6 +104,29 @@ public class RetrievalService {
         if (ranked.isEmpty()) return List.of();
         return ranked.stream().map(chunk -> chunk.withScore(
                 confidenceByChunk.getOrDefault(chunkKey(chunk), 0.0))).toList();
+    }
+
+    public RelevanceSignals inspectRelevance(Long orgId, String question) {
+        if (orgId == null) throw new IllegalArgumentException("orgId is required for retrieval");
+        Set<String> queryTerms = meaningfulTokens(question);
+        if (queryTerms.isEmpty()) return new RelevanceSignals(0.0, 0.0, false);
+
+        float[] query = embeddings.embed(question);
+        return vectorIndexes.getOrDefault(orgId, List.of()).stream()
+                .map(entry -> {
+                    double similarity = EmbeddingClient.cosine(query, entry.vector());
+                    return relevanceSignals(queryTerms, entry, similarity);
+                })
+                .max(Comparator.comparingDouble(signal ->
+                        Math.max(signal.salientTermCoverage(), signal.embeddingSimilarity())))
+                .orElse(new RelevanceSignals(0.0, 0.0, false));
+    }
+
+    private RelevanceSignals relevanceSignals(Set<String> queryTerms, IndexEntry entry, double vectorScore) {
+        long matchingTerms = meaningfulTokens(entry.chunk().text()).stream().filter(queryTerms::contains).count();
+        double coverage = (double) matchingTerms / queryTerms.size();
+        return new RelevanceSignals(coverage, vectorScore,
+                coverage >= relevanceThreshold || vectorScore >= relevanceThreshold);
     }
 
     private String chunkKey(RetrievedChunk chunk) {

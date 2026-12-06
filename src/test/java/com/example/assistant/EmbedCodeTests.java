@@ -15,6 +15,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -40,9 +42,10 @@ class EmbedCodeTests {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         String publicToken = mapper.readTree(assistantToken).get("publicToken").asText();
         String expected = "<iframe src=\"http://localhost/a/" + publicToken
-                + "\" title=\"AI Assistant\" style=\"border:0;width:100%;max-width:480px;"
-                + "height:min(600px,80vh);min-height:360px;\"></iframe>";
+                + "\" title=\"AI Assistant\" style=\"border:0;width:100%;"
+                + "height:min(700px,85vh);min-height:360px;\"></iframe>";
 
+        assertEquals(2, code.size());
         assertEquals(expected, code.get("iframe").asText());
         Matcher encoded = Pattern.compile("data-iframe=\"([A-Za-z0-9+/=]+)\"")
                 .matcher(code.get("script").asText());
@@ -53,6 +56,7 @@ class EmbedCodeTests {
                 .andReturn().getResponse().getContentAsString();
         org.junit.jupiter.api.Assertions.assertTrue(script.contains("dataset.iframe"));
         org.junit.jupiter.api.Assertions.assertTrue(script.contains("document.importNode"));
+        assertFalse(script.contains("chat-widget"));
 
         String chatPage = mvc.perform(get("/a/{token}", publicToken))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
@@ -71,8 +75,34 @@ class EmbedCodeTests {
         String template = mvc.perform(get("/iframe-template.html")).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString().trim();
 
-        assertEquals("<iframe src=\"{{src}}\" title=\"AI Assistant\" "
-                + "style=\"border:0;width:100%;max-width:480px;height:min(600px,80vh);min-height:360px;\"></iframe>",
+        assertEquals("<iframe src=\"{{src}}\" title=\"AI Assistant\" style=\"{{style}}\"></iframe>",
                 template);
+    }
+
+    @Test
+    void dashboardAuthMarkupKeepsRequiredControlsWithoutRemovedHelpCopy() throws Exception {
+        String appScript = mvc.perform(get("/app.js")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertTrue(appScript.contains("for=\"orgName\""));
+        assertTrue(appScript.contains("placeholder=\"Enter your organization name\""));
+        assertTrue(appScript.contains("autocomplete=\"organization\""));
+        assertTrue(appScript.contains("for=\"email\""));
+        assertTrue(appScript.contains("placeholder=\"name@organization.com\""));
+        assertTrue(appScript.contains("autocomplete=\"email\""));
+        assertTrue(appScript.contains("for=\"password\""));
+        assertTrue(appScript.contains("current-password"));
+        assertTrue(appScript.contains("new-password"));
+        assertTrue(appScript.contains("Copy URL"));
+        assertTrue(appScript.contains("Regenerate token"));
+        assertTrue(appScript.contains("Full width iframe embed code"));
+        assertTrue(appScript.contains("Fills the available width for an inline assistant panel."));
+        assertTrue(appScript.contains("Copy embed code"));
+        assertFalse(appScript.contains("Chat widget iframe embed code"));
+        assertFalse(appScript.contains("A compact widget that stays at or below 480px wide."));
+        assertFalse(appScript.contains("copyFullWidthEmbed"));
+        assertFalse(appScript.contains("How to use"));
+        assertFalse(appScript.contains("If you regenerate the token, update this code on your website."));
+        assertFalse(appScript.contains("Or share the assistant URL directly:"));
     }
 }

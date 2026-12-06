@@ -11,6 +11,9 @@ import java.util.Map;
 @Component
 public class EmbedCodeGenerator {
     private static final String SOURCE_PLACEHOLDER = "{{src}}";
+    private static final String STYLE_PLACEHOLDER = "{{style}}";
+    private static final String FULL_WIDTH_STYLE =
+            "border:0;width:100%;height:min(700px,85vh);min-height:360px;";
     private final String iframeTemplate;
 
     public EmbedCodeGenerator() {
@@ -20,19 +23,29 @@ public class EmbedCodeGenerator {
         } catch (IOException exception) {
             throw new IllegalStateException("Could not load shared iframe template", exception);
         }
-        if (!iframeTemplate.contains(SOURCE_PLACEHOLDER)) {
-            throw new IllegalStateException("Shared iframe template has no source placeholder");
+        if (!iframeTemplate.contains(SOURCE_PLACEHOLDER) || !iframeTemplate.contains(STYLE_PLACEHOLDER)) {
+            throw new IllegalStateException("Shared iframe template is missing a required placeholder");
         }
     }
 
     public Map<String, String> generate(String origin, String token) {
         String assistantUrl = origin + "/a/" + token;
-        String iframe = iframeTemplate.replace(SOURCE_PLACEHOLDER, escapeAttribute(assistantUrl));
+        String fullWidth = iframe(assistantUrl, FULL_WIDTH_STYLE);
+        return Map.of(
+                "iframe", fullWidth,
+                "script", script(origin, token, fullWidth));
+    }
+
+    private String iframe(String assistantUrl, String style) {
+        return iframeTemplate.replace(SOURCE_PLACEHOLDER, escapeAttribute(assistantUrl))
+                .replace(STYLE_PLACEHOLDER, style);
+    }
+
+    private String script(String origin, String token, String iframe) {
         String encodedIframe = Base64.getEncoder().encodeToString(iframe.getBytes(StandardCharsets.UTF_8));
-        String script = "<script src=\"" + escapeAttribute(origin + "/embed.js")
+        return "<script src=\"" + escapeAttribute(origin + "/embed.js")
                 + "\" data-token=\"" + escapeAttribute(token)
                 + "\" data-iframe=\"" + encodedIframe + "\"></script>";
-        return Map.of("iframe", iframe, "script", script);
     }
 
     private String escapeAttribute(String value) {

@@ -11,7 +11,7 @@ app:
   embeddings:
     mode: ${EMBEDDINGS_MODE:langchain4j}
   retrieval:
-    confidence-threshold: ${CONFIDENCE_THRESHOLD:0.6}
+    confidence-threshold: ${CONFIDENCE_THRESHOLD:0.75}
   jwt:
     secret: test-secret-key-that-is-long-enough-for-hmac-sha256-authentication
     expiration-minutes: 480
